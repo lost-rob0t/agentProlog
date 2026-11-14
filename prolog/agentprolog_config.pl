@@ -1,5 +1,5 @@
 :- module(agentprolog_config,
-          [load_configuration/3, default_configuration/1, register_config_tools/2]).
+          [load_configuration/3, default_configuration/1, register_config_tools/2, named_agent_configuration/3,valid_ask_profiles/1]).
 
 /** <module> Explicitly trusted Prolog configuration for a generic agent host.
 
@@ -182,6 +182,8 @@ resolve_agent_paths(Source,Name-Layer,Name-Resolved) :- resolve_skill_paths(Sour
 relative_source(Directory,Path,Absolute) :-
     absolute_file_name(Path,Absolute,[relative_to(Directory),access(read),file_errors(error)]).
 
+named_agent_configuration(Base,Name,Config) :-
+    get_dict(Name,Base.agents,_),select_agent(Name,Base.capabilities,Base,Config).
 select_agent(none,_,Config,Config) :- !.
 select_agent(Name,Allowed,Base,Config) :-
     (get_dict(Name,Base.agents,Layer) -> true ; throw(error(agentprolog_config(unknown_agent(Name)),_))),
@@ -224,9 +226,14 @@ valid_runtime_options(Options) :-
 runtime_option_key(Option, Key) :-
     compound(Option), compound_name_arity(Option, Key, 1),
     memberchk(Key, [provider,provider_name,model_handler,planner_handler,prompt_compile_mode,system_prompt,
-                   agent_name,planner_max_tokens]),
+                   agent_name,planner_max_tokens,history_depth,subagents,army_max_children,stream_responses,image_inputs,ask_profiles]),
     ground(Option), !,
-    (memberchk(Key,[model_handler,planner_handler])
+    (Key==ask_profiles -> arg(1,Option,Pairs),valid_ask_profiles(Pairs)
+    ; Key==army_max_children -> arg(1,Option,N),must_be(integer,N),between(1,32,N)
+    ; Key==subagents -> arg(1,Option,V), memberchk(V,[true,false])
+    ; memberchk(Key,[stream_responses,image_inputs]) -> arg(1,Option,B),memberchk(B,[true,false])
+    ; Key==history_depth -> arg(1,Option,N), must_be(integer,N), between(0,32,N)
+    ; memberchk(Key,[model_handler,planner_handler])
     -> arg(1,Option,Handler), qualified_closure(Handler)
     ; true).
 runtime_option_key(Option, _) :- throw(error(agentprolog_config(unsupported_runtime_option(Option)), _)).
@@ -280,3 +287,11 @@ register_config_tools(Config, Registry) :-
     forall(member(tool(Schema,Handler), Config.tools),
       (tool_register(Registry, Schema, Handler, Outcome),
        (Outcome = ok(_) -> true ; throw(error(agentprolog_config(tool_registration_failed(Outcome)), _))))).
+
+valid_ask_profiles(Pairs) :-
+    is_list(Pairs),length(Pairs,N),N=<32,
+    maplist(valid_binding,Pairs),findall(A,member(A-_,Pairs),Aliases),
+    sort(Aliases,Unique),length(Unique,N).
+valid_binding(A-P) :- ask_profile_name(A),ask_profile_name(P).
+ask_profile_name(A) :- atom(A),atom_codes(A,C),length(C,N),between(1,64,N),
+    forall(member(X,C),(code_type(X,alnum);memberchk(X,[0'_,0'-]))).
