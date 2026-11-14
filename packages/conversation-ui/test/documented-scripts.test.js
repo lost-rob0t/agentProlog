@@ -264,7 +264,10 @@ async function driveCli(t, scenario, steps, flags=[]) {
     if (step.send !== undefined) child.stdin.write(`${step.send}\n`);
     if (step.stdout) for (let i = 0; i < 200 && !step.stdout.test(stdout); i++) await delay(20);
     if (step.stderr) for (let i = 0; i < 200 && !step.stderr.test(stderr); i++) await delay(20);
-    if (step.logHas) for (let i = 0; i < 200 && !(await frames(w.log)).some(step.logHas); i++) await delay(20);
+    if (step.logHas) {
+      for (let i = 0; i < 200 && !(await frames(w.log)).some(step.logHas); i++) await delay(20);
+      assert.ok((await frames(w.log)).some(step.logHas), 'Expected sidecar frame before closing CLI');
+    }
   }
   child.stdin.end('/quit\n');
   const code = await exited;
@@ -317,7 +320,10 @@ test('CLI /approve menu submits a numbered offered decision', async t => {
 });
 
 test('CLI bare numeric input outside menus stays an ordinary objective', async t => {
-  const run = await driveCli(t, 'ack-only', [{ send: '42' }]);
+  // /quit deliberately closes the sidecar, including pending requests. Observe
+  // delivery before quitting; this tests numeric routing, not shutdown timing.
+  const run = await driveCli(t, 'ack-only', [{ send: '42',
+    logHas: frame => frame.command === 'session.turn' && frame.payload.objective === '42' }]);
   assert.equal(run.code, 0);
   const turns = (await run.frames()).filter(f => f.command === 'session.turn');
   assert.deepEqual(turns.map(f => f.payload), [{ objective: '42' }]);
