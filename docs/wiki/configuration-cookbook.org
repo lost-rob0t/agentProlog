@@ -716,3 +716,29 @@ and execution, not autonomous fault diagnosis, real-provider reasoning quality,
 or general correctness. No edit or process approval is bypassed. The profile
 has no automatic stop/promotion policy; the model and operator must inspect
 receipts, including nonzero exits, stale evidence, timeout and output truncation.
+
+** Explicit LLM profile aliases for /ask
+
+Trusted configuration can opt into a supervised, read-only profile:
+
+#+begin_src prolog
+runtime_options:[subagents(true),ask_profiles([review-reader])],
+agents:_{reader:_{mode:rlm}}
+#+end_src
+
+Then =/ask review QUESTION= delegates one child to =reader=. Supply the usual
+provider configuration and explicit model capabilities. This is profile
+delegation, not =rlm_expert_tool= fallback or a learned expert. Ordinary symbolic
+=/ask= remains provider-free. Profile names alone do not create aliases, and a
+name colliding with an =expert_NAME= tool fails closed rather than selecting one.
+Aliases are trusted configuration only: at most 32 unique aliases, each name at
+most 64 alphanumeric, underscore or hyphen characters. Missing profiles fail.
+
+The existing supervised executor enforces capability narrowing, shared parent
+budgets, cancellation and real usage accounting. Only read-effect tools are
+allowed; write/actionful profiles are rejected before model execution. Questions
+currently inherit the delegate task's 4,096-character bound. Reports identify
+the actual profile and child status. No approval is bypassed, and this does not
+implement actionful symbolic experts. Changes to canonical expert projection
+are deliberately out of scope. Provider calls in tests use local synthetic HTTP
+responses, not live vendor models.

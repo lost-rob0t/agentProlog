@@ -22,7 +22,7 @@ Usage: agentProlog [--project DIR] [--state DIR]
 /create                   initialize/select the configured canonical session
 /select                   refresh the configured canonical session
 /resume                   explicitly resume the previous objective as a new run
-/ask NAME QUESTION        invoke a configured provider-free symbolic expert
+/ask NAME QUESTION        invoke a symbolic expert or explicit LLM profile alias
 /army PROFILES QUESTION   run bounded configured read-only subagents sequentially
 /swarm PROFILES QUESTION  not a swarm: uses the /army bridge (upstream issue #568)
 /learn NAME               propose a finite normalizer from labelled examples

@@ -550,3 +550,22 @@ test('image payload on a session without opt-in is rejected before any model cal
  const {c}=await setup(t,'hello');await assert.rejects(c.command('session.turn',{objective:'image',images:[{name:'x.png',mime:'image/png',data:'iVBORw0KGgo='}]}));
  assert.ok(!c.view.state.run);
 });
+test('explicit ask profile uses production provider with supervised usage and no implicit fallback',async t=>{
+ const requests=[];
+ const server=createServer(async(req,res)=>{
+  let raw='';for await(const p of req)raw+=p;requests.push(JSON.parse(raw));
+  res.writeHead(200,{'content-type':'application/json'});
+  res.end(JSON.stringify({id:'ask-fixture',model:'test/model',choices:[{index:0,message:{role:'assistant',content:JSON.stringify({mode:'direct',answer:'PROFILE_LOOPBACK_ANSWER'})},finish_reason:'stop'}],...(requests.length===1?{usage:{prompt_tokens:3,completion_tokens:2,total_tokens:5}}:{})}));
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const {c,stderr}=await setup(t,`ask_loopback(${quote(`http://127.0.0.1:${server.address().port}/chat/completions`)})`);
+ await c.command('session.turn',{objective:'/ask reader no alias'});await until(c,()=>terminal(c),stderr);
+ assert.equal(terminal(c),'failed');assert.equal(requests.length,0);
+ await c.command('session.turn',{objective:'/ask review explain this\n  exact question'});await until(c,()=>terminal(c),stderr);
+ assert.equal(terminal(c),'complete',render(c.view));assert.equal(requests.length,1);
+ assert.match(render(c.view),/PROFILE_LOOPBACK_ANSWER/);assert.equal(c.view.state.usage.model_calls,1);
+ assert.equal(c.view.state.usage.total_tokens,5);assert.match(JSON.stringify(requests[0]),/exact question/);
+ await c.command('session.turn',{objective:'/ask review no usage supplied'});await until(c,()=>terminal(c),stderr);
+ assert.equal(terminal(c),'complete',render(c.view));assert.equal(requests.length,2);
+ assert.equal(c.view.state.usage.tokens_known,false);assert.equal(c.view.state.usage.total_tokens,0);
+});

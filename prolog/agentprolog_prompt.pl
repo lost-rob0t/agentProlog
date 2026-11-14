@@ -41,6 +41,7 @@ history_option(stream_responses(_)).
 history_option(image_inputs(_)).
 history_option(subagents(_)).
 history_option(army_max_children(_)).
+history_option(ask_profiles(_)).
 projected_option(O) :- functor(O,K,1),memberchk(K,[provider,provider_name,system_prompt,model_handler,planner_handler]).
 
 compile_context(Catalog,Config,Registry,Objective,Skills,System,Messages) :-

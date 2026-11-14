@@ -109,4 +109,12 @@ test(compact_report_keeps_answer_provenance_not_nested_traces) :-
  E=_{status:completed,value:"answer",evidence:[receipt],usage:_{model_calls:1},correlation:_{child:child1},trace:[nested],completion:_{huge:true}},
  agentprolog_army:compact_envelope(E,R),assertion(R.value=="answer"),assertion(R.evidence==[receipt]),
  assertion(\+get_dict(trace,R,_)),assertion(\+get_dict(completion,R,_)).
+test(token_aggregation_preserves_unknown_and_known_subtotal) :-
+ agentprolog_army:total_usage([_{usage:_{model_calls:1,total_tokens:7,tokens_known:true}},
+                             _{usage:_{model_calls:1,total_tokens:0,tokens_known:false}}],U),
+ assertion(U.total_tokens=:=7),assertion(U.tokens_known==false),
+ agentprolog_army:total_usage([_{usage:_{total_tokens:0,tokens_known:true}}],Known),
+ assertion(Known.tokens_known==true),
+ agentprolog_army:total_usage([_{usage:_{total_tokens:0}}],Missing),
+ assertion(Missing.tokens_known==false).
 :- end_tests(agentprolog_army).

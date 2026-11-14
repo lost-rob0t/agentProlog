@@ -75,6 +75,10 @@ configuration(_, expert, Config) :- !,
       child_policy:never,limits:expert_limits{},handler:agentprolog_generic_fixture:expert_echo},
     expert_question_tool(Contract,Tool),
     Config=_{profile:"symbolic-fixture",tools:[Tool],capabilities:[tool(expert_echo)],hooks:_{}}.
+configuration(Root,ask_loopback(Endpoint),Config) :- !,
+ configuration(Root,loopback(Endpoint),Base),
+ put_dict(_{capabilities:[model(openai_compatible)],agents:_{reader:_{mode:rlm}},
+ runtime_options:[ask_profiles([review-reader]),subagents(true)|Base.runtime_options]},Base,Config).
 configuration(Root,sleep_loopback(Endpoint),Config) :- !,
     configuration(Root,loopback(Endpoint),Base),
     put_dict(capabilities,Base,[model(openai_compatible),context(peek)],Config).

@@ -24,6 +24,7 @@
 :- use_module('./agentprolog_history').
 :- use_module('./agentprolog_images').
 :- use_module('./agentprolog_experts').
+:- use_module('./agentprolog_ask_profile').
 :- use_module('./agentprolog_commands').
 :- use_module('./agentprolog_army').
 :- use_module('./agentprolog_rsi').
@@ -338,11 +339,15 @@ native_execute(Config,Objective,Run,Outcome) :-
 native_execute(Config,Objective,Run,Outcome) :-
     ask_command(Objective), !,
     (ask_request(Objective,Name,Question)
-    -> setup_call_cleanup(tool_registry_create(Registry),
+    -> ask_profile_binding(Config,Name,Binding),
+       (Binding=profile(Profile)
+        -> bounded_native_read(Config,Run,ask_profile_execute(Config,Run,Name,Profile,Question,Outcome))
+        ; Binding=error(E) -> Outcome=error(E)
+        ; setup_call_cleanup(tool_registry_create(Registry),
          (forall(member(tool(Schema,Handler),Config.tools),
             (observed_binding(Handler,Run,Schema.name,Observed),tool_register(Registry,Schema,Observed,ok(_)))),
           bounded_native_read(Config,Run,ask_execute(Config,Registry,Name,Question,Outcome))),
-         tool_registry_destroy(Registry))
+         tool_registry_destroy(Registry)))
     ; Outcome=error(_{kind:invalid_expert_question,phase:tool})).
 
 native_execute(Config, Objective, Run, Outcome) :-

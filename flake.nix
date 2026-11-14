@@ -86,7 +86,7 @@
             -s ${self}/test/agentprolog_workflow_test.pl \
             -s ${self}/test/agentprolog_experts_test.pl \
             -s ${self}/test/agentprolog_memory_test.pl \
-            -s ${self}/test/agentprolog_learning_test.pl -s ${self}/test/agentprolog_context_experiment_test.pl -s ${self}/test/agentprolog_sleep_test.pl -s ${self}/test/agentprolog_rsi_test.pl -s ${self}/test/agentprolog_army_test.pl \
+            -s ${self}/test/agentprolog_learning_test.pl -s ${self}/test/agentprolog_context_experiment_test.pl -s ${self}/test/agentprolog_sleep_test.pl -s ${self}/test/agentprolog_rsi_test.pl -s ${self}/test/agentprolog_army_test.pl -s ${self}/test/agentprolog_ask_profile_test.pl \
             -s ${self}/test/agentprolog_workspace_tools_test.pl -g "run_tests,halt"
           touch "$out"
         '';

@@ -39,7 +39,7 @@ army_tasks_execute(Config,Run,Tasks,Outcome) :-
     Progress=progress([]),
     catch((army_execute_(Config,Run,Tasks,Progress,Outcome) -> true
            ; failed_batch(Progress,subagent_configuration,Outcome)),E,
-      (progress_usage(Progress,Known),put_dict(cost_known,Known,false,Partial),
+      (progress_usage(Progress,Known),put_dict(_{cost_known:false,tokens_known:false},Known,Partial),
        agentprolog_session:session_usage(Run,Partial),
        (control_exception(E) -> throw(E)
         ; Outcome=error(_{kind:subagent_configuration,phase:runtime,usage:Partial})))).
@@ -105,7 +105,8 @@ children([C|Cs],[Task|Tasks],Base,Run,Token,Deadline,Runtime,Parent,Progress,[Re
 total_usage(Results,Usage) :-
     sum_usage(Results,model_calls,Models),sum_usage(Results,total_tokens,Tokens),sum_usage(Results,cost_usd,Cost),
     (forall(member(R,Results),get_dict(cost_known,R.usage,true)) -> Known=true ; Known=false),
-    Base=_{model_calls:Models,total_tokens:Tokens,cost_usd:Cost,cost_known:Known},
+    (forall(member(R,Results),get_dict(tokens_known,R.usage,true)) -> TokensKnown=true ; TokensKnown=false),
+    Base=_{model_calls:Models,total_tokens:Tokens,tokens_known:TokensKnown,cost_usd:Cost,cost_known:Known},
     (forall(member(R,Results),get_dict(tool_calls,R.usage,_))
      -> sum_usage(Results,tool_calls,Tools),put_dict(tool_calls,Base,Tools,Usage)
      ; Usage=Base).
