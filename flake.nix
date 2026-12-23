@@ -18,11 +18,23 @@
         pkgs = import nixpkgs { inherit system; };
         upstream = prolog-rlm.packages.${system}.default;
         upstreamSwipl = "${upstream}/bin/prolog-rlm-swipl";
+        # Fork-only: base prolog/ stays byte-identical to upstream.
+        # The plugin dir + the session-host patch are applied here at
+        # build time so `nix build .#agentProlog` in this fork yields
+        # the Hackmode-capable session host. Never merge to base.
+        patchedProlog = pkgs.runCommand "agentprolog-prolog-patched" {
+          src = ./prolog;
+        } ''
+          cp -r $src $out
+          chmod -R u+w $out
+          cp -r ${./plugins/hackmode}/*.pl $out/
+          mkdir -p $out/prolog && cp -r ${./prolog}/* $out/prolog/ && cp -r ${./plugins/hackmode}/*.pl $out/prolog/ && patch -d $out -p1 < ${./patch/session-host-hackmode-import.patch}
+        '';
         sessionHost = pkgs.writeShellApplication {
           name = "agentprolog-session";
           runtimeInputs = [ upstream ];
           text = ''
-            exec ${upstreamSwipl} -q -p library=${./prolog} -s ${./prolog}/agentprolog_session.pl -- "$@"
+            exec ${upstreamSwipl} -q -p library=${patchedProlog}/prolog -s ${patchedProlog}/prolog/agentprolog_session.pl -- "$@"
           '';
         };
         importSkill = pkgs.writeShellApplication {
