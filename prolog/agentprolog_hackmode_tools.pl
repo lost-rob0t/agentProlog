@@ -123,9 +123,10 @@ hm_handler(Client, Remote, Args0, Result) :-
     % normalize to a ground dict before the JSON wire call. An
     % uninstantiated Args (tool called with no arguments by the
     % model) must not reach atom_json_dict.
-    (   var(Args0)
-    ->  Args = _{}
-    ;   Args = Args0
+    (   nonvar(Args0), is_dict(Args0)
+    ->  dict_pairs(Args0, _, Pairs),
+        dict_pairs(Args, _, Pairs)
+    ;   Args = _{}
     ),
     agentprolog_hackmode_mcp_client:hm_call_tool(Client, Remote, Args, Raw),
     (   is_dict(Raw), get_dict(content, Raw, Content), is_list(Content)
