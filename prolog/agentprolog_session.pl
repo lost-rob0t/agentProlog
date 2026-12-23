@@ -254,7 +254,14 @@ native_execute(Config, Objective, Run, Outcome) :-
         ; Stream=[text_delta_handler(prolog_agent_ui_facade:ui_stream_handler(Run,agentprolog_session:session_event(Run)))]),
        (run_token(Run,Token) -> Cancel=[cancel_token(Token)] ; Cancel=[]),
        append(Stream,Cancel,Controls),
-        append(Controls,[tool_registry(Registry),capabilities(Config.capabilities),budget(Config.budget)|RuntimeOptions],Options),
+        % MCP-imported tools live in Registry but not Config.capabilities
+        % (config-load validation requires tool(cap) <-> tool present);
+        % grant them at the rlm_direct layer when Hackmode is on.
+        (getenv('AGENTPROLOG_HACKMODE', McpFlag), McpFlag == "1"
+        -> agentprolog_hackmode_tools:hackmode_capabilities(McpCaps)
+        ;  McpCaps = []),
+        append(Config.capabilities, McpCaps, EffectiveCaps),
+        append(Controls,[tool_registry(Registry),capabilities(EffectiveCaps),budget(Config.budget)|RuntimeOptions],Options),
        (get_dict(mode,Config,Mode) -> true ; Mode=direct),
        native_mode(Mode,Objective,Options,Initial), native_continuation(Run,Initial,Outcome)),
       tool_registry_destroy(Registry)).

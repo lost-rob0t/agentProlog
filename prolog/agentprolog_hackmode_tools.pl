@@ -118,7 +118,15 @@ import_one(Registry, Client, Tool) :-
     ;   throw(error(agentprolog_hackmode_tools(tool_register_failed(Local, Outcome)), _))
     ).
 
-hm_handler(Client, Remote, Args, Result) :-
+hm_handler(Client, Remote, Args0, Result) :-
+    % Args may arrive as a dict with a var tag or as a plain dict;
+    % normalize to a ground dict before the JSON wire call. An
+    % uninstantiated Args (tool called with no arguments by the
+    % model) must not reach atom_json_dict.
+    (   var(Args0)
+    ->  Args = _{}
+    ;   Args = Args0
+    ),
     agentprolog_hackmode_mcp_client:hm_call_tool(Client, Remote, Args, Raw),
     (   is_dict(Raw), get_dict(content, Raw, Content), is_list(Content)
     ->  maplist(content_text, Content, Texts),
