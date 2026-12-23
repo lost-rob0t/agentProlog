@@ -21,7 +21,6 @@
 :- use_module(library(rlm_effect), [rlm_effect_store_open/1, rlm_effect_store_close/0, rlm_effect_normalize/2]).
 :- use_module('./agentprolog_config').
 :- use_module('./agentprolog_prompt').
-:- use_module('./agentprolog_hackmode_tools', []).
 
 
 :- dynamic worker_state/2, run_token/2, pending_native/4.
@@ -243,25 +242,12 @@ native_execute(Config, Objective, Run, Outcome) :-
     setup_call_cleanup(tool_registry_create(Registry),
       (forall(member(tool(Schema, Handler), Config.tools),
          (observed_binding(Handler,Run,Schema.name,Observed), tool_register(Registry, Schema, Observed, ok(_)))),
-        % Opt-in Hackmode MCP import (env AGENTPROLOG_HACKMODE=1):
-        % connects hm-mcp and imports its tools into this run's
-        % registry so capability/authority/budget mediation applies.
-        (getenv('AGENTPROLOG_HACKMODE', Flag), Flag == "1"
-        -> agentprolog_hackmode_tools:attach_hackmode_mcp_registry(Registry)
-        ;  true),
         prepare_runtime_options(Config,Registry,Objective,RuntimeOptions),
         ((memberchk(model_handler(_),RuntimeOptions);memberchk(planner_handler(_),RuntimeOptions)) -> Stream=[]
         ; Stream=[text_delta_handler(prolog_agent_ui_facade:ui_stream_handler(Run,agentprolog_session:session_event(Run)))]),
        (run_token(Run,Token) -> Cancel=[cancel_token(Token)] ; Cancel=[]),
        append(Stream,Cancel,Controls),
-        % MCP-imported tools live in Registry but not Config.capabilities
-        % (config-load validation requires tool(cap) <-> tool present);
-        % grant them at the rlm_direct layer when Hackmode is on.
-        (getenv('AGENTPROLOG_HACKMODE', McpFlag), McpFlag == "1"
-        -> agentprolog_hackmode_tools:hackmode_capabilities(McpCaps)
-        ;  McpCaps = []),
-        append(Config.capabilities, McpCaps, EffectiveCaps),
-        append(Controls,[tool_registry(Registry),capabilities(EffectiveCaps),budget(Config.budget)|RuntimeOptions],Options),
+        append(Controls,[tool_registry(Registry),capabilities(Config.capabilities),budget(Config.budget)|RuntimeOptions],Options),
        (get_dict(mode,Config,Mode) -> true ; Mode=direct),
        native_mode(Mode,Objective,Options,Initial), native_continuation(Run,Initial,Outcome)),
       tool_registry_destroy(Registry)).

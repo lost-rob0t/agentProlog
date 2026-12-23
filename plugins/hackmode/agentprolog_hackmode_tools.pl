@@ -1,15 +1,20 @@
 :- module(agentprolog_hackmode_tools,
-          [ hackmode_tools/2, hackmode_capabilities/1 ]).
+          [ hackmode_tools/2, hackmode_capabilities/1,
+            attach_hackmode_mcp_registry/1 ]).
 
 /** Full coding tool set + Hackmode MCP tools for pentest engagements.
 
+   PLUGIN, NOT BASE. Load via operator
+   plugin(.../plugins/hackmode/hackmode_tools.pl) +
+   plugin(.../plugins/hackmode/hackmode_mcp_client.pl).
+   The only session-host touchpoint is the opt-in patch in
+   patch/session-host-hackmode-import.patch (applied by the fork's
+   build, never upstreamed to agentProlog base). Import runs inside
+   native_execute's registry scope so imported tools pass through
+   ordinary schema/capability/authority/budget mediation exactly
+   once. No second scheduler, no model-granted effects.
    TODO(upstream): MCP tool import belongs in an upstream tool pack
-   (rlm_mcp_tool_pack registers only discovery tools and explicitly
-   never imports). This module is the upstreamable shape: import runs
-   inside native_execute's registry scope (see prepare hook below in
-   agentprolog_session integration notes) so imported MCP tools pass
-   through ordinary schema/capability/authority/budget mediation
-   exactly once. No second scheduler, no model-granted effects.
+   (rlm_mcp_tool_pack registers only discovery tools).
 
    Tools: workspace_read/create/write/modify + workspace_check (bundled
    in-tree) plus all hm-mcp tools imported as mcp.hackmode.<name>:
@@ -24,10 +29,10 @@
 */
 
 :- use_module(library(lists)).
-:- use_module('./agentprolog_workspace_tools', [workspace_tools/2]).
-:- use_module('./agentprolog_check_tool', [syntax_check_tool/3]).
+:- use_module(library(agentprolog_workspace_tools), [workspace_tools/2]).
+:- use_module(library(agentprolog_check_tool), [syntax_check_tool/3]).
 :- use_module(library(rlm_mcp), []).
-:- use_module('./agentprolog_hackmode_mcp_client', []).
+:- use_module(library(agentprolog_hackmode_mcp_client), []).
 :- use_module(library(rlm_mcp_tool), []).
 :- use_module(library(rlm_tool), [tool_register/4]).
 

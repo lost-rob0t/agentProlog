@@ -1,0 +1,47 @@
+#+title: Hackmode MCP plugin (NOT agentProlog base)
+#+roam_tags: agentprolog hackmode mcp plugin
+
+* What this is
+
+A plugin set for AgentProlog adding the full coding tool set plus
+Hackmode MCP (=hm-mcp=) tools to a pentest workspace. It is
+deliberately NOT part of agentProlog base: no session-host changes
+upstream. The repo branch =feat/hackmode-mcp-tools= is a fork carrier;
+=main= stays clean.
+
+* Files
+
+- =agentprolog_hackmode_tools.pl= — workspace/check tools, MCP import
+  (=attach_hackmode_mcp_registry/1=), host-side effect classification,
+  capability list.
+- =agentprolog_hackmode_mcp_client.pl= — minimal MCP 2025-06-18 stdio
+  client (bundled =rlm_mcp= only accepts 2025-11-25/2026-07-28 echoes;
+  hm-mcp answers 2025-06-18). TODO(upstream) in its header.
+- =../../patch/session-host-hackmode-import.patch= — the ONLY
+  session-host touchpoint: opt-in (=AGENTPROLOG_HACKMODE=1=) import
+  inside =native_execute= registry scope + MCP capabilities granted
+  at the =rlm_direct= layer + =prompt_compile_mode(all_tools)=.
+  Applied by the fork build; never merged to base.
+
+* Wiring (VM, /usr/local/bin/agentprolog-nanogpt)
+
+Operator file grants: workspace tools + =context(peek)= +
+=mcp.hackmode.*= (21 tools). Project config declares only bundled
+tools/caps (config-load validation requires tool<->cap pairing);
+MCP caps are granted per-run by the patch. Wrapper sets
+=AGENTPROLOG_HACKMODE=1= and =AGENTPROLOG_WORKSPACE_ROOT=.
+
+Import verified: 21/21 hm-mcp tools register
+(=PLUGIN_IMPORT_OK=, live import test 2026-12-23).
+
+* Known upstream bugs this works around
+
+- hm-mcp =op_list=/=op_create= fail with "mdb file already open" —
+  even in a fresh process/Home (verified 2026-12-23 via raw JSON-RPC).
+  =op_status=/=capability_list= work. Root cause is in the saved
+  SBCL image's operations-registry reopen (HackOS patch
+  =hackmode-operations-runtime-paths.patch= rebuilds the handle
+  before each =ensure-operations-database-open= call, so LMDB sees
+  it still open). Fix belongs in hackmode, not here.
+- =rlm_direct= compiled projection hides non-matching tools;
+  =prompt_compile_mode(all_tools)= in runtime_options exposes all.
