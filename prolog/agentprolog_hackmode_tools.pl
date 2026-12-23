@@ -29,7 +29,7 @@
 :- use_module(library(rlm_mcp), []).
 :- use_module('./agentprolog_hackmode_mcp_client', []).
 :- use_module(library(rlm_mcp_tool), []).
-:- use_module(library(rlm_tool), []).
+:- use_module(library(rlm_tool), [tool_register/4]).
 
 %!  hackmode_tools(+Root, -Tools) is det.
 %   Bundled workspace+check tools only. MCP tools cannot be returned
