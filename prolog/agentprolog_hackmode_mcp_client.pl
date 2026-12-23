@@ -55,7 +55,7 @@ hm_list_tools(Client, Tools) :-
 
 hm_call_tool(Client, Name, Args, Result) :-
     hm_request(Client, "tools/call",
-               _{name:Name, arguments:Args}, _, Result).
+               _{name:Name, arguments:Args}, Result).
 
 hm_close(Client) :-
     retractall(hm_client(Client, _, _, _, _)),
