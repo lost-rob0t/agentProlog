@@ -7,8 +7,9 @@
           ]).
 
 /* Verified against installed prolog-rlm 51d2530 and DSH 0.1.1-rc.2 sources
-   on 2026-12-23. These are contracts a future sidecar tool implementation
-   must satisfy, not claims that the tools are implemented yet. */
+   on 2026-12-23. These are the contracts the sidecar host-tool bridge
+   (prolog/agentprolog_tools.pl) implements; media tool specifics live in
+   media_providers.pl. */
 
 % Prolog-RLM tool registry requirements for model-selected tool execution.
 sidecar_tool_runtime_requirement(register_schema,

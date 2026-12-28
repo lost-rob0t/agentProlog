@@ -10,3 +10,4 @@ export { ProtocolError, ModeError } from "./errors.js";
 export { assertHarnessCompatibility, SUPPORTED_HARNESS } from "./compatibility.js";
 export { AGENTPROLOG_MODES, DEFAULT_MODE, isMode, parseMode, modeLabel, type AgentPrologMode } from "./modes.js";
 export { loadSkillRoots, listSkills, skillRootsFromEnv, type SkillRoot, type SkillSummary } from "./skills.js";
+export * from "./media/index.js";

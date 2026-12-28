@@ -21,12 +21,14 @@ cancellation, and malformed frames fail closed; nothing silently restarts.
 
 :- use_module(library(http/json)).
 :- use_module(library(readutil)).
+:- use_module(library(rlm_authority), []).
 :- use_module(library(rlm_chain), []).
 :- use_module(library(rlm_completion), []).
 :- use_module(library(rlm_conversation), []).
 :- use_module(library(rlm_conversation_runtime), []).
 :- use_module(library(rlm_skill), []).
 :- use_module(library(prolog_agent_ui_facade), []).
+:- use_module('agentprolog_tools.pl').
 
 :- dynamic sidecar_store/1.
 :- dynamic sidecar_session/2.
@@ -56,10 +58,14 @@ open_runtime :-
     % merge on top instead of replacing the core skills.
     rlm_skill:skill_default_catalog(DefaultOutcome),
     require_skill_outcome(DefaultOutcome, DefaultCatalog),
-    assertz(sidecar_skill_catalog(DefaultCatalog)).
+    assertz(sidecar_skill_catalog(DefaultCatalog)),
+    catch(agentprolog_tools:runtime_open, Error,
+          ( format(user_error, "agentprolog sidecar: tool runtime unavailable: ~q~n", [Error]),
+            flush_output(user_error) )).
 
 close_runtime :-
     cancel_all_turns,
+    catch(agentprolog_tools:runtime_close, _, true),
     (   retract(sidecar_store(Store))
     ->  rlm_conversation:conversation_store_close(Store, _)
     ;   true
@@ -109,7 +115,8 @@ dispatch_operation("runtime.describe", Frame) :- !,
                               agent_factory:true,
                               evolution:false,
                               modes:true,
-                              skills:true}}).
+                              skills:true,
+                              tools:true}}).
 dispatch_operation("session.start", Frame) :- !,
     session_start(Frame).
 dispatch_operation("session.mode", Frame) :- !,
@@ -120,6 +127,8 @@ dispatch_operation("session.cancel", Frame) :- !,
     session_cancel(Frame).
 dispatch_operation("session.inspect", Frame) :- !,
     session_inspect(Frame).
+dispatch_operation("tools.configure", Frame) :- !,
+    tools_configure(Frame).
 dispatch_operation("skill.load", Frame) :- !,
     skill_load(Frame).
 dispatch_operation("skill.list", Frame) :- !,
@@ -140,10 +149,30 @@ session_start(Frame) :-
         (   Outcome = ok(Conversation)
         ->  assertz(sidecar_session(SessionId, Conversation)),
             assertz(sidecar_mode(SessionId, "direct")),
+            rlm_authority:rlm_set_authority(session(SessionId), allow_session, _),
             reply_ok(Frame, _{started:true, already_started:false, mode:"direct"})
         ;   reply_runtime_outcome(Frame, session_start, Outcome)
         )
     ).
+
+tools_configure(Frame) :-
+    catch(( payload_dict(Frame, Payload),
+            get_dict(bridge, Payload, Bridge),
+            is_dict(Bridge),
+            get_dict(url, Bridge, URL),
+            get_dict(token, Bridge, Token),
+            get_dict(tools, Payload, Tools),
+            agentprolog_tools:configure_bridge(URL, Token, Tools, Outcome),
+            (   Outcome = ok(Names)
+            ->  maplist(atom_string, Names, NameStrings),
+                reply_ok(Frame, _{tools:NameStrings})
+            ;   Outcome = error(ConfigureError),
+                safe_term_string(ConfigureError, Text),
+                reply_error(Frame, "tools_configure_failed", _{message:Text})
+            )
+          ),
+          Error,
+          reply_exception(Frame, tools_configure, Error)).
 
 %% session.mode: canonical reasoning-mode transition for one session.
 session_mode(Frame) :-
@@ -223,7 +252,7 @@ run_turn(Frame, Conversation, Token, Mode) :-
           retractall(sidecar_event_seq(SessionId, RequestId, _)) )).
 
 run_turn_guarded(Frame, Conversation, Token, Mode) :-
-    catch(run_turn_call(Frame, Conversation, Token, Mode, Outcome, Model),
+    catch(run_turn_call(Frame, Conversation, Token, Mode, Outcome, Model, ProviderName),
           Error,
           Outcome = exception(Error)),
     (   sidecar_cancelled(Frame.session_id, Frame.request_id)
@@ -232,7 +261,7 @@ run_turn_guarded(Frame, Conversation, Token, Mode) :-
         reply_status(Frame, "cancelled", _{},
                      _{code:"cancelled", message:"canonical Prolog-RLM turn cancelled"})
     ;   Outcome = ok(Turn)
-    ->  turn_payload(Turn, Model, Mode, Payload),
+    ->  turn_payload(Turn, Model, ProviderName, Mode, Payload),
         emit_event(Frame.session_id, Frame.request_id, "turn_finished", _{status:"ok", mode:Mode}),
         reply_ok(Frame, Payload)
     ;   Outcome = error(Error)
@@ -247,26 +276,48 @@ run_turn_guarded(Frame, Conversation, Token, Mode) :-
         reply_error(Frame, "invalid_turn_outcome", _{message:Text})
     ).
 
-run_turn_call(Frame, Conversation, Token, Mode, Outcome, Model) :-
+run_turn_call(Frame, Conversation, Token, Mode, Outcome, Model, ProviderName) :-
     payload_dict(Frame, Payload),
     require_payload_text(Payload, text, Text),
-    turn_provider(Payload, _Provider, Model),
+    turn_provider(Payload, Provider, Model),
+    provider_name_of(Provider, ProviderName),
     completion_options(Mode, Payload, Token, Frame, CompletionOptions),
+    conversation_options(Mode, CompletionOptions, ConversationOptions),
     rlm_conversation_runtime:conversation_turn(
         Conversation,
         message(user, Text),
-        [completion_options(CompletionOptions)],
+        ConversationOptions,
         Outcome).
 
+%% With host tools registered, direct mode uses the provider-native tool loop
+%% (rlm_direct) so the model can call tools across several steps and compose a
+%% natural final answer. Without tools the existing direct envelope path stays
+%% unchanged. Symbolic modes keep the typed-plan planner, which can also call
+%% registered tools as plan steps.
+conversation_options("direct", CompletionOptions, [strategy(native), completion_options(CompletionOptions)]) :-
+    agentprolog_tools:tool_names(Names),
+    Names \== [],
+    !.
+conversation_options(_, CompletionOptions, [completion_options(CompletionOptions)]).
+
 %% Base completion options shared by every mode.
-base_completion_options(Token, Frame, Provider, [provider(Provider),
-                                                 provider_name(openrouter),
-                                                 cancel_token(Token),
-                                                 session_id(Frame.session_id),
-                                                 text_delta_handler(
-                                                     agentprolog_dsh_sidecar:stream_to_event(
-                                                         Frame.session_id,
-                                                         Frame.request_id))]).
+base_completion_options(Token, Frame, Provider,
+                        [provider(Provider),
+                         provider_name(ProviderName),
+                         cancel_token(Token),
+                         session_id(Frame.session_id),
+                         text_delta_handler(
+                             agentprolog_dsh_sidecar:stream_to_event(
+                                 Frame.session_id,
+                                 Frame.request_id))]) :-
+    provider_name_of(Provider, ProviderName).
+
+%% The provider_name completion option must name the provider term's own
+%% family so capability checks (model(ProviderName)) line up with the
+%% provider actually selected for the turn.
+provider_name_of(provider(Name, _), Name) :-
+    atom(Name), !.
+provider_name_of(_, openrouter).
 
 %% Keep every model call's raw text attributed to its completion CallRef.
 %% Planner text is internal protocol text, not the user-facing answer.
@@ -303,10 +354,20 @@ stream_event_data(CallRef, MessageId, Extra, Data) :-
 %% recursive mode widens child capabilities and raises the depth ceiling.
 completion_options(Mode, Payload, Token, Frame, Options) :-
     turn_provider(Payload, Provider, _),
+    provider_name_of(Provider, ProviderName),
     base_completion_options(Token, Frame, Provider, Base),
-    mode_options(Mode, Base, Options0),
+    mode_options(Mode, ProviderName, Base, Options0),
     apply_budget_updates_or_keep(Options0, Payload, Options1),
-    skill_options(Payload, Options1, Options).
+    skill_options(Payload, Options1, Options2),
+    tool_registry_options(Options2, Options).
+
+tool_registry_options(Options0, Options) :-
+    agentprolog_tools:tool_registry(Registry),
+    agentprolog_tools:tool_names(Names),
+    Names \== [],
+    !,
+    append(Options0, [tool_registry(Registry), prompt_compile_mode(all_tools)], Options).
+tool_registry_options(Options, Options).
 
 apply_budget_updates_or_keep(Options0, Payload, Options) :-
     payload_budget_updates(Payload, Updates),
@@ -355,27 +416,44 @@ skill_names_option(_, _, []).
 skill_name_string(Name, Name) :- string(Name), Name \== "", !.
 skill_name_string(Name, _) :- throw(error(invalid_skill_name(Name), _)).
 
-mode_options("direct", Base, Options) :- !,
+mode_options("direct", ProviderName, Base, Options) :- !,
+    tool_capability_options(ToolCaps),
+    Capabilities = [model(ProviderName)|ToolCaps],
     append(Base,
-           [capabilities([model(openrouter)]),
-            child_capabilities([model(openrouter)]),
+           [capabilities(Capabilities),
+            child_capabilities(Capabilities),
             budget(_{max_recursion_depth:0})],
            Options).
-mode_options("symbolic", Base, Options) :- !,
-    % Runtime defaults: root supervisor may select typed plans; child plans
-    % are model-only, so recursion stays at depth 1.
-    Options = Base.
-mode_options("symbolic-recursive", Base, Options) :- !,
+mode_options("symbolic", ProviderName, Base, Options) :- !,
+    % Root supervisor may select typed plans and call registered tools as plan
+    % steps; child plans are model-only, so recursion stays at depth 1.
+    tool_capability_options(ToolCaps),
+    Capabilities = [rlm, model(ProviderName)|ToolCaps],
+    append(Base,
+           [capabilities(Capabilities),
+            child_capabilities([model(ProviderName)])],
+           Options).
+mode_options("symbolic-recursive", ProviderName, Base, Options) :- !,
     % Child plans may select symbolic work themselves; the depth ceiling
     % below (and prolog-rlm's own budget validation) bounds the recursion.
+    tool_capability_options(ToolCaps),
+    Capabilities = [rlm, model(ProviderName)|ToolCaps],
+    ChildCapabilities = [rlm,
+                         model(ProviderName),
+                         context(peek),
+                         context(slice),
+                         context(search)|ToolCaps],
     append(Base,
-           [child_capabilities([rlm,
-                                model(openrouter),
-                                context(peek),
-                                context(slice),
-                                context(search)]),
+           [capabilities(Capabilities),
+            child_capabilities(ChildCapabilities),
             budget(_{max_recursion_depth:2})],
            Options).
+
+tool_capability_options(ToolCaps) :-
+    (   agentprolog_tools:tool_capabilities(ToolCaps)
+    ->  true
+    ;   ToolCaps = []
+    ).
 
 %% Explicit budget updates forwarded from the plugin payload. Absent keys are
 %% skipped; present but non-conforming values are rejected before any
@@ -383,7 +461,8 @@ mode_options("symbolic-recursive", Base, Options) :- !,
 payload_budget_updates(Payload, Updates) :-
     findall(Name-Value,
             (   member(Name, [max_iterations, max_recursion_depth,
-                              max_model_calls, max_tool_calls, max_total_tokens]),
+                              max_model_calls, max_tool_calls, max_total_tokens,
+                              time_limit]),
                 get_dict(Name, Payload, Raw),
                 Raw \== null,
                 budget_value(Name, Raw, Value)
@@ -398,6 +477,11 @@ budget_value(max_recursion_depth, Raw, Value) :-
     (   integer(Raw), Raw >= 0
     ->  Value = Raw
     ;   throw(error(invalid_budget_field(max_recursion_depth, Raw), _))
+    ).
+budget_value(time_limit, Raw, Value) :-
+    (   number(Raw), Raw > 0
+    ->  Value = Raw
+    ;   throw(error(invalid_budget_field(time_limit, Raw), _))
     ).
 budget_value(Name, Raw, Value) :-
     (   integer(Raw), Raw > 0
@@ -417,23 +501,54 @@ apply_budget_updates(Options0, Updates, Options) :-
 is_budget_option(budget(_)).
 
 turn_provider(Payload, Provider, Model) :-
-    (   get_dict(provider, Payload, RequestedProvider),
+    payload_model(Payload, Model0),
+    (   get_dict(provider, Payload, "nanogpt")
+    ->  nanogpt_provider(Model0, Provider, Model)
+    ;   get_dict(provider, Payload, RequestedProvider),
         RequestedProvider \== null,
         RequestedProvider \== "openrouter"
     ->  throw(error(unsupported_provider(RequestedProvider), _))
-    ;   true
-    ),
+    ;   getenv('NANOGPT_API_KEY', NanoKey),
+        NanoKey \== '', NanoKey \== ""
+    ->  nanogpt_provider(Model0, Provider, Model)
+    ;   (   var(Model0)
+        ->  rlm_chain:default_openrouter_model(Model)
+        ;   Model = Model0
+        ),
+        rlm_chain:openrouter_provider(Model, Provider)
+    ).
+
+payload_model(Payload, Model) :-
     (   get_dict(model, Payload, Model0),
         string(Model0),
         Model0 \== ""
     ->  atom_string(Model, Model0)
-    ;   rlm_chain:default_openrouter_model(Model)
-    ),
-    rlm_chain:openrouter_provider(Model, Provider).
+    ;   true
+    ).
 
-turn_payload(Turn, Model, Mode, Payload) :-
+%% NanoGPT is an OpenAI-compatible chat-completions endpoint; the generic
+%% prolog-rlm provider constructor keeps the credential as an env reference
+%% (NANOGPT_API_KEY) so no secret enters the provider term. The model
+%% defaults to NANOGPT_MODEL, then openai/gpt-4o-mini.
+nanogpt_provider(Model0, Provider, Model) :-
+    (   var(Model0)
+    ->  (   getenv('NANOGPT_MODEL', Candidate),
+            Candidate \== '', Candidate \== ""
+        ->  Model = Candidate
+        ;   Model = 'openai/gpt-4o-mini'
+        )
+    ;   Model = Model0
+    ),
+    rlm_chain:openai_compatible_provider(
+        'https://api.nano-gpt.com/api/v1/chat/completions',
+        env('NANOGPT_API_KEY'),
+        Model,
+        Provider).
+
+turn_payload(Turn, Model, ProviderName, Mode, Payload) :-
     AssistantText = Turn.assistant.content,
     atom_string(Model, ModelText),
+    atom_string(ProviderName, ProviderText),
     (   get_dict(completion, Turn, Completion),
         is_dict(Completion),
         get_dict(usage, Completion, Usage),
@@ -442,7 +557,7 @@ turn_payload(Turn, Model, Mode, Payload) :-
     ;   UsageField = _{}
     ),
     put_dict(UsageField,
-             _{text:AssistantText, provider:"openrouter", model:ModelText, mode:Mode},
+             _{text:AssistantText, provider:ProviderText, model:ModelText, mode:Mode},
              Payload).
 
 %% Structured error classification: budget exhaustion is surfaced as its own

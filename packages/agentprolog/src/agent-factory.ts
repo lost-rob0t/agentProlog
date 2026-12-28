@@ -239,6 +239,32 @@ export class PrologBackedAgent {
   }
 }
 
+type AgentSetup = (agentCtx: Context) => Promise<{ commit(): void } | undefined> | { commit(): void } | undefined;
+
+interface SessionPersistenceLike {
+  prepare(id: SessionId, signal?: AbortSignal): Promise<{ readonly session: Session }>;
+}
+
+type PreparedSession = { readonly session: Session };
+
+/**
+ * Release an unpublished Session prepared by `sessionPersistence.prepare`.
+ * SessionPreparation implements the explicit-resource-management protocol via
+ * a symbol not present in this package's ES2023 lib target, so look it up
+ * defensively rather than widening the tsconfig.
+ */
+function disposePreparedSession(preparation: unknown): void {
+  const disposeSymbol = (Symbol as unknown as { dispose?: symbol }).dispose;
+  if (disposeSymbol === undefined) return;
+  const method = (preparation as Record<symbol, unknown>)[disposeSymbol];
+  if (typeof method === "function") (method as () => void).call(preparation);
+}
+
+function sessionPersistenceOf(ctx: Context): SessionPersistenceLike | undefined {
+  const get = (ctx as unknown as { get?: (name: string) => unknown }).get;
+  return get?.call(ctx, "sessionPersistence") as SessionPersistenceLike | undefined;
+}
+
 /**
  * DSH AgentFactory backed by the Prolog-RLM runtime. Exactly one factory is
  * registered per profile; the stock agent-loop must be disabled by the
@@ -251,6 +277,7 @@ export class PrologAgentFactory {
   private readonly router: ModeRouter;
   private readonly prepareSession: (id: string, options: { seed?: unknown; meta?: Record<string, unknown> }) => Session;
   private readonly turnOptions: AdapterOptions;
+  private readonly onSessionCwd: ((id: string, cwd: string | undefined) => void) | undefined;
 
   constructor(
     ctx: Context,
@@ -259,13 +286,17 @@ export class PrologAgentFactory {
     services: {
       prepareSession: PrologAgentFactory["prepareSession"];
     },
-    options: { readonly turn?: AdapterOptions } = {},
+    options: {
+      readonly turn?: AdapterOptions;
+      readonly onSessionCwd?: (id: string, cwd: string | undefined) => void;
+    } = {},
   ) {
     this.ctx = ctx;
     this.bridge = bridge;
     this.router = router;
     this.prepareSession = services.prepareSession;
     this.turnOptions = options.turn ?? {};
+    this.onSessionCwd = options.onSessionCwd;
   }
 
   async createAgent(ownerCtx: Context, options: {
@@ -273,7 +304,7 @@ export class PrologAgentFactory {
     seed?: unknown;
     meta?: Record<string, unknown>;
     agentOptions?: { readonly turn?: AdapterOptions };
-    setup?: (agentCtx: Context) => Promise<{ commit(): void } | undefined> | { commit(): void } | undefined;
+    setup?: AgentSetup;
   }): Promise<{ agent: PrologBackedAgent; dispose: () => Promise<void> }> {
     const id = options.sessionId as SessionId;
     if (!id) throw new ProtocolError("session_id_required", "DSH createAgent requires sessionId");
@@ -282,16 +313,63 @@ export class PrologAgentFactory {
       ...(options.seed === undefined ? {} : { seed: options.seed }),
       ...(options.meta === undefined ? {} : { meta: options.meta }),
     });
-    const turnOptions = options.agentOptions?.turn ?? this.turnOptions;
+    const cwd = typeof options.meta?.cwd === "string" ? options.meta.cwd : undefined;
+    return this.publish(ownerCtx, id, session, options.agentOptions?.turn ?? this.turnOptions, options.setup, cwd);
+  }
+
+  async resume(ownerCtx: Context, options: {
+    resumeSessionId: string;
+    agentOptions?: { readonly turn?: AdapterOptions };
+    signal?: AbortSignal;
+    setup?: AgentSetup;
+  }): Promise<{ agent: PrologBackedAgent; dispose: () => Promise<void> }> {
+    const id = options.resumeSessionId as SessionId;
+    if (!id) throw new ProtocolError("session_id_required", "DSH resume requires resumeSessionId");
+    const persistence = sessionPersistenceOf(this.ctx);
+    if (persistence === undefined) {
+      throw new ProtocolError(
+        "persistence_unavailable",
+        "cannot resume: session persistence is not configured",
+      );
+    }
+    const preparation = await persistence.prepare(id, options.signal);
+    try {
+      const prepared = preparation as PreparedSession;
+      const header = prepared.session.header as { cwd?: unknown };
+      const cwd = typeof header.cwd === "string" ? header.cwd : undefined;
+      return await this.publish(
+        ownerCtx,
+        id,
+        prepared.session,
+        options.agentOptions?.turn ?? this.turnOptions,
+        options.setup,
+        cwd,
+      );
+    } finally {
+      disposePreparedSession(preparation);
+    }
+  }
+
+  /** Setup, sidecar start, publication and rollback shared by create and resume. */
+  private async publish(
+    ownerCtx: Context,
+    id: SessionId,
+    session: Session,
+    turnOptions: AdapterOptions,
+    setup: AgentSetup | undefined,
+    cwd: string | undefined,
+  ): Promise<{ agent: PrologBackedAgent; dispose: () => Promise<void> }> {
     const agent = new PrologBackedAgent(this.ctx, id, turnOptions, session, this.bridge, this.router);
     let detachSession: (() => void) | undefined;
     let detachAgent: (() => void) | undefined;
     let disposed: Promise<void> | undefined;
+    this.onSessionCwd?.(id, cwd);
 
     const dispose = (): Promise<void> => (disposed ??= (async () => {
       try {
         await agent.dispose();
       } finally {
+        this.onSessionCwd?.(id, undefined);
         try {
           detachAgent?.();
         } finally {
@@ -301,14 +379,14 @@ export class PrologAgentFactory {
     })());
 
     try {
-      const setupCommit = await options.setup?.(agent.ctx);
+      const setupCommit = await setup?.(agent.ctx);
       setupCommit?.commit();
       await this.bridge.request({
         version: PROTOCOL_VERSION,
         request_id: requestId("session-start"),
         session_id: id,
         operation: "session.start",
-        payload: { ...(options.meta?.cwd === undefined ? {} : { cwd: options.meta.cwd }) },
+        payload: { ...(cwd === undefined ? {} : { cwd }) },
       });
 
       detachSession = agent.ctx.sessions.enter(session);
@@ -321,9 +399,5 @@ export class PrologAgentFactory {
       await dispose();
       throw error;
     }
-  }
-
-  resume(): never {
-    throw new ProtocolError("resume_not_implemented", "session resume is outside the core AgentProlog slice");
   }
 }

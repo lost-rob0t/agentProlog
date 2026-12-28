@@ -41,7 +41,7 @@
             mkdir -p "$packRoot/prolog_rlm" "$out/lib/agentprolog" "$out/bin"
             cp -r "${prologRlmPack}/prolog_rlm/." "$packRoot/prolog_rlm/"
             cp -r "${prolog-rlm}/skills" "$packRoot/prolog_rlm/skills"
-            cp agentprolog_dsh_sidecar.pl "$out/lib/agentprolog/"
+            cp *.pl "$out/lib/agentprolog/"
             makeWrapper ${swiProlog}/bin/swipl "$out/bin/agentprolog-sidecar" \
               --add-flags "-q" \
               --add-flags "-s $out/lib/agentprolog/agentprolog_dsh_sidecar.pl" \

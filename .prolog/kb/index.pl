@@ -8,9 +8,15 @@
            suite_prerequisite/2,
            upstream_stream_contract/3,
            upstream_stream_projection/3,
-           downstream_stream_transport/2]).
+           downstream_stream_transport/2,
+           media_provider_adapter/3,
+           media_discovery_endpoint/3,
+           media_generation_endpoint/3,
+           media_tool_effect/2,
+           media_bridge_contract/2]).
 
 :- use_module('sidecar_modes.pl').
 :- use_module('tool-runtime-contract.pl').
 :- use_module('verification_workflow.pl').
 :- use_module('streaming-boundary.pl').
+:- use_module('media_providers.pl').

@@ -192,6 +192,45 @@ describe("PrologAgentFactory (mode-aware, headless)", () => {
     expect(turnEnd.reason.error?.code).toBe("budget_exhausted");
   });
 
+  it("resumes a persisted session through sessionPersistence and serves turns", async () => {
+    const harness = makeHarness();
+    const session = makeFakeSession("persisted-1");
+    (session.header as { seedLength: number; cwd?: string }).cwd = "/tmp/persisted-project";
+    let released = 0;
+    harness.ctx.provide("sessionPersistence", {
+      prepare: async (id: string) => {
+        expect(id).toBe("persisted-1");
+        return {
+          session,
+          [Symbol.dispose]: () => {
+            released += 1;
+          },
+        };
+      },
+    });
+
+    const handle = await harness.factory.resume(harness.ctx as never, { resumeSessionId: "persisted-1" });
+    expect(released).toBe(1);
+    expect(harness.sent[0]).toMatchObject({
+      operation: "session.start",
+      session_id: "persisted-1",
+      payload: { cwd: "/tmp/persisted-project" },
+    });
+    expect(handle.agent.id).toBe("persisted-1");
+
+    handle.agent.followup(userMessage("hello after resume"));
+    const turnRequest = harness.sent.find(frame => frame.operation === "session.turn")!;
+    expect(turnRequest.session_id).toBe("persisted-1");
+    harness.respondTo(turnRequest.request_id, { text: "resumed reply" });
+    await handle.agent.whenIdle();
+
+    const assistant = session.events.find(event => event.type === "assistant/message");
+    expect(JSON.stringify(assistant?.data)).toContain("resumed reply");
+    const turnEnd = session.events.at(-1)?.data as { reason: { kind: string } };
+    expect(turnEnd.reason.kind).toBe("completed");
+    await handle.dispose();
+  });
+
   it("per-agent mode state never leaks between agents", async () => {
     const harness = makeHarness();
     const first = (await harness.factory.createAgent(harness.ctx as never, { sessionId: "s1" })).agent;

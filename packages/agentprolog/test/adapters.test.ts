@@ -93,6 +93,32 @@ describe("mode adapters", () => {
     await expect(pending).rejects.toMatchObject({ code: "budget_exhausted", name: "TurnExecutionError" });
   });
 
+  it("normalizes provider usage into DSH TokenUsage shape", async () => {
+    const harness = makeHarness();
+    const pending = executeTurnViaBridge(harness.bridge, { sessionId: "s1", text: "hi", mode: "direct", options: {} });
+    harness.respond({
+      payload: {
+        text: "ok",
+        provider: "openai_compatible",
+        model: "openai/gpt-4o-mini",
+        usage: {
+          prompt_tokens: 2133,
+          completion_tokens: 10,
+          total_tokens: 2143,
+          prompt_tokens_details: { cached_tokens: 100 },
+          completion_tokens_details: { reasoning_tokens: 2 },
+        },
+      },
+    });
+    const outcome = await pending;
+    expect(outcome.usage).toEqual({
+      inputTokens: 2033,
+      outputTokens: 10,
+      cacheReadTokens: 100,
+      reasoningTokens: 2,
+    });
+  });
+
   it("fails closed when the runtime returns no assistant text", async () => {
     const harness = makeHarness();
     const pending = executeTurnViaBridge(harness.bridge, { sessionId: "s1", text: "hi", mode: "direct", options: {} });

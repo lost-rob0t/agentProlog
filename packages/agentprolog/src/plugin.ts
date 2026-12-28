@@ -5,7 +5,18 @@ import { executeTurnViaBridge, type AdapterOptions } from "./adapters.js";
 import { assertHarnessCompatibility, type HarnessIdentity } from "./compatibility.js";
 import { modeCommandDefinitions } from "./commands.js";
 import { PrologAgentFactory } from "./agent-factory.js";
+import {
+  MediaRegistry,
+  createMediaTools,
+  startHostToolBridge,
+  toSidecarSchema,
+  type MediaConfig,
+  type MediaTool,
+  type RunningHostToolBridge,
+} from "./media/index.js";
+import { isRecord } from "./media/types.js";
 import { DEFAULT_MODE, parseMode, type AgentPrologMode } from "./modes.js";
+import { PROTOCOL_VERSION } from "./protocol.js";
 import { ModeRouter } from "./router.js";
 import { SidecarTransport } from "./sidecar.js";
 import { loadSkillRoots, type SkillRoot } from "./skills.js";
@@ -19,6 +30,11 @@ export interface AgentPrologDefaults {
   readonly provider?: string;
   readonly model?: string | null;
   readonly maxRecursionDepth?: number;
+  readonly maxIterations?: number;
+  readonly maxModelCalls?: number;
+  readonly maxToolCalls?: number;
+  readonly maxTotalTokens?: number;
+  readonly timeLimit?: number;
 }
 
 export interface SkillRootsConfig {
@@ -36,6 +52,8 @@ export interface AgentPrologPluginConfig {
   readonly defaults?: AgentPrologDefaults;
   /** Skill roots admitted into the runtime catalog before any turn runs. */
   readonly skills?: SkillRootsConfig;
+  /** Media provider routes (image/audio/video) auto-discovered into tools. */
+  readonly media?: MediaConfig;
 }
 
 export interface AgentPrologService {
@@ -62,7 +80,7 @@ export async function apply(
   ctx: Context,
   config: AgentPrologPluginConfig,
   deps: PluginDeps = {},
-): Promise<AgentPrologService> {
+): Promise<void> {
   if (!ctx || typeof (ctx as { effect?: unknown }).effect !== "function") {
     throw new Error("cordis context with effect() is required");
   }
@@ -82,7 +100,13 @@ export async function apply(
     ...(defaults.provider === undefined ? {} : { provider: defaults.provider }),
     ...(defaults.model === undefined ? {} : { model: defaults.model }),
     ...(defaults.maxRecursionDepth === undefined ? {} : { maxRecursionDepth: defaults.maxRecursionDepth }),
+    ...(defaults.maxIterations === undefined ? {} : { maxIterations: defaults.maxIterations }),
+    ...(defaults.maxModelCalls === undefined ? {} : { maxModelCalls: defaults.maxModelCalls }),
+    ...(defaults.maxToolCalls === undefined ? {} : { maxToolCalls: defaults.maxToolCalls }),
+    ...(defaults.maxTotalTokens === undefined ? {} : { maxTotalTokens: defaults.maxTotalTokens }),
+    ...(defaults.timeLimit === undefined ? {} : { timeLimit: defaults.timeLimit }),
   };
+  const sessionCwds = new Map<string, string>();
 
   const hostLogger = (ctx as unknown as { logger?: { info?: (message: string) => void; warn?: (message: string) => void } }).logger;
   const logger = {
@@ -113,6 +137,29 @@ export async function apply(
   let removeCommands: (() => void) | undefined;
   let removeService: (() => void) | undefined;
   let removeFactory: (() => void) | undefined;
+  let mediaBridge: RunningHostToolBridge | undefined;
+  const mediaDisposers: Array<() => void> = [];
+  let mediaCleaned = false;
+  const cleanupMedia = async (): Promise<void> => {
+    if (mediaCleaned) return;
+    mediaCleaned = true;
+    for (const dispose of mediaDisposers.splice(0)) {
+      try {
+        dispose();
+      } catch {
+        // disposal best-effort during failed startup/unload
+      }
+    }
+    const bridge = mediaBridge;
+    mediaBridge = undefined;
+    if (bridge !== undefined) {
+      try {
+        await bridge.close();
+      } catch {
+        // disposal best-effort during failed startup/unload
+      }
+    }
+  };
 
   try {
     const description = await transport.start();
@@ -122,6 +169,105 @@ export async function apply(
     if (config.skills?.roots?.length) {
       const skills = await loadSkillRoots(transport, config.skills.roots);
       logger.info(`agentprolog skills loaded count=${skills.length}`);
+    }
+
+    if (config.media?.providers && Object.keys(config.media.providers).length > 0) {
+      const registry = MediaRegistry.fromConfig(config.media, { logger });
+      let discoveryTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          registry.discover(),
+          new Promise<void>(resolve => {
+            discoveryTimer = setTimeout(() => {
+              logger.warn("agentprolog media discovery timed out; tools will use the empty catalog until refresh");
+              resolve();
+            }, 15_000);
+          }),
+        ]);
+      } catch (error) {
+        logger.warn(`agentprolog media discovery failed: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        if (discoveryTimer !== undefined) clearTimeout(discoveryTimer);
+      }
+      const tools: MediaTool[] = createMediaTools(registry);
+      const handlers = new Map(tools.map(tool => [
+        tool.spec.name,
+        async (args: Record<string, unknown>, call: { sessionId?: string; cwd?: string; signal?: AbortSignal }) =>
+          tool.execute(args, {
+            ...(call.sessionId === undefined ? {} : { sessionId: call.sessionId }),
+            ...(call.cwd === undefined ? {} : { cwd: call.cwd }),
+            ...(call.signal === undefined ? {} : { signal: call.signal }),
+          }),
+      ] as const));
+      mediaBridge = await startHostToolBridge({
+        handlers,
+        resolveCwd: sessionId => (sessionId === undefined ? undefined : sessionCwds.get(sessionId)),
+        logger,
+      });
+      ctx.effect(() => () => void cleanupMedia());
+
+      const toolsService = (ctx as unknown as { get?: (name: string) => unknown }).get?.call(ctx, "tools") as
+        | { register: (definition: unknown) => () => void }
+        | undefined;
+      if (toolsService !== undefined && typeof toolsService.register === "function") {
+        for (const tool of tools) {
+          const dispose = toolsService.register({
+            name: tool.spec.name,
+            description: tool.spec.description,
+            parameters: tool.spec.parameters,
+            output: {
+              schema: {},
+              render: (_args: unknown, value: unknown) => [{
+                type: "text",
+                text: typeof value === "string" ? value : JSON.stringify(value),
+              }],
+            },
+            timeoutMs: tool.spec.timeLimitSeconds * 1000,
+            execute: async (args: unknown, exec: unknown) => {
+              const execRecord = isRecord(exec) ? exec : {};
+              const agent = isRecord(execRecord.agent) ? execRecord.agent : undefined;
+              const sessionId = agent !== undefined && typeof agent.id === "string" ? agent.id : undefined;
+              const session = agent !== undefined && isRecord(agent.session) ? agent.session : undefined;
+              const header = session !== undefined && isRecord(session.header) ? session.header : undefined;
+              const cwd = header !== undefined && typeof header.cwd === "string"
+                ? header.cwd
+                : sessionId === undefined
+                  ? undefined
+                  : sessionCwds.get(sessionId);
+              const signal = typeof AbortSignal !== "undefined" && execRecord.signal instanceof AbortSignal
+                ? execRecord.signal
+                : undefined;
+              return tool.execute(isRecord(args) ? args : {}, {
+                ...(sessionId === undefined ? {} : { sessionId }),
+                ...(cwd === undefined ? {} : { cwd }),
+                ...(signal === undefined ? {} : { signal }),
+              });
+            },
+          });
+          mediaDisposers.push(dispose);
+        }
+      }
+      await transport.request({
+        version: PROTOCOL_VERSION,
+        request_id: `tools-configure-${Date.now().toString(36)}`,
+        session_id: "bridge",
+        operation: "tools.configure",
+        payload: {
+          bridge: { url: mediaBridge.url, token: mediaBridge.token },
+          tools: tools.map(tool => ({
+            name: tool.spec.name,
+            description: tool.spec.description,
+            parameters: toSidecarSchema(tool.spec.parameters),
+            effect: tool.spec.effect,
+            time_limit_seconds: tool.spec.timeLimitSeconds,
+            max_output_bytes: tool.spec.maxOutputBytes,
+          })),
+        },
+      });
+      logger.info(
+        `agentprolog media tools ready tools=${tools.map(tool => tool.spec.name).join(",")} ` +
+        `providers=${registry.providerSummary().map(summary => `${summary.id}:${summary.models}`).join(",")}`,
+      );
     }
 
     const service: AgentPrologService = {
@@ -159,7 +305,13 @@ export async function apply(
           prepare: (id: string, options: unknown) => never;
         }).prepare(id, sessionOptions),
       },
-      { turn: turnOptions },
+      {
+        turn: turnOptions,
+        onSessionCwd: (id, cwd) => {
+          if (cwd === undefined) sessionCwds.delete(id);
+          else sessionCwds.set(id, cwd);
+        },
+      },
     );
 
     // AgentRegistry.setFactory fails while the stock agent-loop is mounted —
@@ -185,7 +337,9 @@ export async function apply(
 
     removeService = (ctx as unknown as { provide: (name: string, service: AgentPrologService) => () => void }).provide(SERVICE_NAME, service);
     logger.info(`agentprolog plugin ready default_mode=${defaultMode} sidecar_protocol=${description.payload.protocol_version}`);
-    return service;
+    // Cordis treats an async apply() resolution as a dispose effect; the
+    // service is exposed through ctx.provide() above, so return void.
+    return;
   } catch (error) {
     try {
       removeCommands?.();
@@ -207,6 +361,7 @@ export async function apply(
     } catch {
       // disposal best-effort during failed startup
     }
+    await cleanupMedia();
     await transport.stop("plugin startup failed");
     throw error;
   }

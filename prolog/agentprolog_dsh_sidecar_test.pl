@@ -1,16 +1,31 @@
 :- use_module('agentprolog_dsh_sidecar.pl', []).
 :- use_module(library(plunit)).
+:- use_module(library(filesex)).
 :- use_module(library(http/http_dispatch)).
 :- use_module(library(http/http_server)).
+:- use_module(library(http/http_json)).
 :- use_module(library(http/json)).
 
 :- dynamic fixture_sse_body/1.
 
 :- http_handler(root(sse), fixture_sse_handler, [method(post)]).
+:- http_handler(root(bridge_invoke), bridge_fixture_handler, [method(post)]).
 
 fixture_sse_handler(_) :-
     fixture_sse_body(Body),
     format('Content-type: text/event-stream\n\n~s', [Body]).
+
+bridge_fixture_handler(Request) :-
+    http_read_json_dict(Request, Dict),
+    (   get_dict(session_id, Dict, SessionId)
+    ->  true
+    ;   SessionId = none
+    ),
+    reply_json_dict(_{ok:true,
+                      value:_{path:"generated/media/test.png",
+                              model:Dict.args.model,
+                              tool:Dict.name,
+                              session:SessionId}}).
 
 with_fixture_server(Body, Goal) :-
     setup_call_cleanup(
@@ -19,6 +34,46 @@ with_fixture_server(Body, Goal) :-
                            call(Goal, Port),
                            http_stop_server(Port, [])),
         retractall(fixture_sse_body(_))).
+
+with_bridge_server(Goal) :-
+    setup_call_cleanup(http_server(http_dispatch, [port(Port)]),
+                       call(Goal, Port),
+                       http_stop_server(Port, [])).
+
+bridge_invoke_case(Port) :-
+    format(atom(URL), 'http://127.0.0.1:~d/bridge_invoke', [Port]),
+    bridge_tool_specs(Tools),
+    agentprolog_tools:runtime_open,
+    agentprolog_tools:configure_bridge(URL, "bridge-token", Tools, ConfigureOutcome),
+    assertion(ConfigureOutcome == ok([generate_image])),
+    agentprolog_tools:tool_registry(Registry),
+    rlm_authority:rlm_set_authority(session("bridge-session"), allow_session, _),
+    rlm_tool:tool_invoke(Registry,
+                         [tool(generate_image)],
+                         generate_image,
+                         _{prompt:"cat", model:"kling-image-v4"},
+                         [session_id("bridge-session")],
+                         Outcome,
+                         Trace),
+    Outcome = ok(Execution),
+    assertion(Execution.value.path == "generated/media/test.png"),
+    assertion(Execution.value.tool == "generate_image"),
+    assertion(Trace.status == ok),
+    assertion(Trace.authority == allow_session),
+    agentprolog_tools:runtime_close.
+
+bridge_tool_specs([
+    _{name:"generate_image",
+      description:"Generate an image through the host bridge",
+      effect:"network_write",
+      parameters:_{type:object,
+                   required:[prompt],
+                   additional_properties:false,
+                   properties:_{prompt:_{type:string},
+                                 model:_{type:string}}},
+      time_limit_seconds:5,
+      max_output_bytes:65536}
+]).
 
 direct_planner_fixture_body(Body) :-
     Chunk = _{id:"stream-1", model:"fixture",
@@ -35,7 +90,7 @@ fixture_conversation_turn(Output, Outcome, Port) :-
                         [endpoint(Endpoint), credential(none), model(fixture)]),
     Frame = _{session_id:"session-direct", request_id:"turn-direct"},
     agentprolog_dsh_sidecar:base_completion_options(token_direct, Frame, Provider, Base),
-    agentprolog_dsh_sidecar:mode_options("direct", Base, Options),
+    agentprolog_dsh_sidecar:mode_options("direct", openai_compatible, Base, Options),
     rlm_conversation:conversation_store_open(memory, ok(Store)),
     setup_call_cleanup(
         rlm_conversation:conversation_create(Store, [id("session-direct")], ok(Conversation)),
@@ -66,12 +121,31 @@ test(recursive_mode_retains_provider_session_and_cancellation) :-
             provider_name(openrouter),
             cancel_token(token_sentinel),
             session_id(session_sentinel)],
-    agentprolog_dsh_sidecar:mode_options("symbolic-recursive", Base, Options),
+    agentprolog_dsh_sidecar:mode_options("symbolic-recursive", openrouter, Base, Options),
     forall(member(Option, Base), memberchk(Option, Options)),
     memberchk(child_capabilities(ChildCapabilities), Options),
     memberchk(rlm, ChildCapabilities),
     memberchk(budget(Budget), Options),
     Budget.max_recursion_depth =:= 2.
+
+test(nanogpt_provider_is_openai_compatible_with_env_credential) :-
+    setup_call_cleanup(setenv('NANOGPT_API_KEY', 'test-key'),
+        (   agentprolog_dsh_sidecar:turn_provider(
+                _{provider:"nanogpt", model:"openai/gpt-4o-mini"},
+                Provider, Model),
+            assertion(Model == 'openai/gpt-4o-mini'),
+            assertion(Provider = provider(openai_compatible, Props)),
+            assertion(memberchk(endpoint('https://api.nano-gpt.com/api/v1/chat/completions'), Props)),
+            assertion(memberchk(credential(env('NANOGPT_API_KEY')), Props))
+        ),
+        setenv('NANOGPT_API_KEY', '')).
+
+test(nanogpt_key_present_defaults_to_nanogpt) :-
+    setup_call_cleanup(setenv('NANOGPT_API_KEY', 'test-key'),
+        (   agentprolog_dsh_sidecar:turn_provider(_{}, Provider, _Model),
+            assertion(Provider = provider(openai_compatible, _Props))
+        ),
+        setenv('NANOGPT_API_KEY', '')).
 
 test(keyless_conversation_emits_planner_delta_before_distinct_final_answer) :-
     direct_planner_fixture_body(Body),
@@ -93,5 +167,60 @@ test(keyless_conversation_emits_planner_delta_before_distinct_final_answer) :-
     assertion(Reply.status == "ok"),
     assertion(Reply.payload.text == "Hello").
 
+test(direct_mode_with_host_tools_uses_native_loop_and_tool_capabilities) :-
+    bridge_tool_specs(Tools),
+    setup_call_cleanup(
+        ( agentprolog_tools:runtime_open,
+          agentprolog_tools:configure_bridge("http://127.0.0.1:1/bridge_invoke", "tok", Tools, ConfigureOutcome),
+          assertion(ConfigureOutcome == ok([generate_image]))
+        ),
+        ( agentprolog_tools:tool_registry(Registry),
+          Base = [provider(provider_sentinel)],
+          agentprolog_dsh_sidecar:mode_options("direct", openai_compatible, Base, Options),
+          memberchk(capabilities(Capabilities), Options),
+          assertion(memberchk(model(openai_compatible), Capabilities)),
+          assertion(memberchk(tool(generate_image), Capabilities)),
+          memberchk(child_capabilities(ChildCapabilities), Options),
+          assertion(memberchk(tool(generate_image), ChildCapabilities)),
+          agentprolog_dsh_sidecar:tool_registry_options(Options, Options2),
+          assertion(memberchk(tool_registry(Registry), Options2)),
+          assertion(memberchk(prompt_compile_mode(all_tools), Options2)),
+          agentprolog_dsh_sidecar:conversation_options("direct", Options2, ConversationOptions),
+          assertion(memberchk(strategy(native), ConversationOptions)),
+          agentprolog_dsh_sidecar:conversation_options("symbolic", Options2, SymbolicOptions),
+          assertion(\+ memberchk(strategy(native), SymbolicOptions))
+        ),
+        agentprolog_tools:runtime_close).
+
+test(proxy_tool_invokes_host_bridge_through_effect_store_and_authority) :-
+    tmp_file(agentprolog_bridge_effect, EffectFile),
+    setup_call_cleanup(
+        setenv('AGENTPROLOG_EFFECT_STORE', EffectFile),
+        with_bridge_server(bridge_invoke_case),
+        ( setenv('AGENTPROLOG_EFFECT_STORE', ''),
+          catch(agentprolog_tools:runtime_close, _, true) )).
+
+test(missing_bridge_credential_is_rejected_before_handler) :-
+    tmp_file(agentprolog_bridge_approval_effect, EffectFile),
+    bridge_tool_specs(Tools),
+    setup_call_cleanup(
+        setenv('AGENTPROLOG_EFFECT_STORE', EffectFile),
+        ( agentprolog_tools:runtime_open,
+          agentprolog_tools:configure_bridge("http://127.0.0.1:1/bridge_invoke", "tok", Tools, ConfigureOutcome),
+          ConfigureOutcome = ok(_),
+          agentprolog_tools:tool_registry(Registry),
+          rlm_tool:tool_invoke(Registry,
+                               [tool(generate_image)],
+                               generate_image,
+                               _{prompt:"cat"},
+                               [session_id("no-authority-session")],
+                               Outcome,
+                               Trace),
+          % approve_diff parks effectful tools for approval; no handler ran.
+          assertion(Outcome = approval_required(_)),
+          assertion(Trace.status == approval_required)
+        ),
+        ( setenv('AGENTPROLOG_EFFECT_STORE', ''),
+          catch(agentprolog_tools:runtime_close, _, true) )).
 
 :- end_tests(sidecar_mode_options).

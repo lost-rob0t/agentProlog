@@ -109,10 +109,25 @@ The sidecar uses Prolog-RLM's trusted `text_delta_handler` for every model call.
 
 The TUI and DSH assistant message display the validated final answer once. Planner deltas can contain protocol JSON, including in direct mode, so they are not rendered as assistant text. Incremental answer display needs an upstream projection that identifies user-facing answer text separately from planner and child model output.
 
+## Media generation tools
+
+Providers are declared in plugin config under `media.providers`. Each route selects a built-in adapter with `type` (defaulting to the route key), auto-discovers its image/audio/video catalog at startup, and exposes the generic `media_list_models`, `generate_image`, `generate_video`, and `generate_audio` tools to both DSH and the Prolog sidecar:
+
+```yaml
+media:
+  providers:
+    nanogpt:
+      type: nanogpt
+      apiKeyEnv: NANOGPT_API_KEY
+  outputDir: generated/media
+```
+
+NanoGPT discovery calls the public catalog endpoints (no key required); generation resolves the key from `apiKeyEnv` and writes workspace-confined files under `outputDir`. Set `discover: false` and provide `models` to pin a catalog manually. Generated tools are registered in DSH and forwarded to the sidecar over a token-authenticated loopback bridge; `tools.configure` installs them into the sidecar's `rlm_tool` registry with `read` (listing) or `network_write` (generation) effects. `media_list_models` can refresh discovery on demand.
+
 ## Known limitations
 
-- Session resume, steer/inject, and maintenance operations are not implemented yet and fail closed.
-- The canonical sidecar runtime currently speaks to an OpenRouter-compatible provider (`defaults.model` selects the model); DSH-side provider selection applies to DSH surfaces.
+- Steer/inject and maintenance operations are not implemented yet and fail closed. Persisted sessions resume through DSH session persistence (`sessionPersistence.prepare`) and continue serving turns.
+- The canonical sidecar runtime speaks to an OpenAI-compatible provider (OpenRouter or NanoGPT; `defaults.provider` / `defaults.model` select it); DSH-side provider selection applies to DSH surfaces.
 - DSH compatibility is pinned fail-closed to `0.1.1-rc.2` (see `packages/agentprolog/src/compatibility.ts`); bump both sides together with the flake's prolog-rlm pin.
 - The built-in TUI presents final answers; the optional DSH TUI selection is documented in [docs/adr/0001-dsh-tui-selection.md](docs/adr/0001-dsh-tui-selection.md).
 
