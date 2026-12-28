@@ -131,13 +131,13 @@ test(recursive_mode_retains_provider_session_and_cancellation) :-
     memberchk(budget(Budget), Options),
     Budget.max_recursion_depth =:= 2.
 
-test(nanogpt_provider_is_openai_compatible_with_env_credential) :-
+test(nanogpt_provider_uses_canonical_nanogpt_family_with_env_credential) :-
     setup_call_cleanup(setenv('NANOGPT_API_KEY', 'test-key'),
         (   agentprolog_dsh_sidecar:turn_provider(
                 _{provider:"nanogpt", model:"openai/gpt-4o-mini"},
                 Provider, Model),
             assertion(Model == 'openai/gpt-4o-mini'),
-            assertion(Provider = provider(openai_compatible, Props)),
+            assertion(Provider = provider(nanogpt, Props)),
             assertion(memberchk(endpoint('https://api.nano-gpt.com/api/v1/chat/completions'), Props)),
             assertion(memberchk(credential(env('NANOGPT_API_KEY')), Props))
         ),
@@ -146,7 +146,7 @@ test(nanogpt_provider_is_openai_compatible_with_env_credential) :-
 test(nanogpt_key_present_defaults_to_nanogpt) :-
     setup_call_cleanup(setenv('NANOGPT_API_KEY', 'test-key'),
         (   agentprolog_dsh_sidecar:turn_provider(_{}, Provider, _Model),
-            assertion(Provider = provider(openai_compatible, _Props))
+            assertion(Provider = provider(nanogpt, _Props))
         ),
         setenv('NANOGPT_API_KEY', '')).
 
@@ -219,6 +219,23 @@ test(proxy_tool_invokes_host_bridge_through_effect_store_and_authority) :-
         with_bridge_server(bridge_invoke_case),
         ( setenv('AGENTPROLOG_EFFECT_STORE', ''),
           catch(agentprolog_tools:runtime_close, _, true) )).
+
+test(turn_payload_forwards_provider_cache_usage) :-
+    Turn = _{assistant:_{content:"ok"},
+             completion:_{usage:_{model_calls:1,
+                                  prompt_tokens:1000,
+                                  completion_tokens:20,
+                                  total_tokens:1020,
+                                  cost_usd:0.0,
+                                  cost_known:true,
+                                  tokens_known:true,
+                                  cache_read_tokens:640,
+                                  cache_write_tokens:32}}},
+    agentprolog_dsh_sidecar:turn_payload(Turn, 'meta/muse-ember-1.1',
+                                         nanogpt, "direct", Payload),
+    assertion(Payload.provider == "nanogpt"),
+    assertion(Payload.usage.cache_read_tokens =:= 640),
+    assertion(Payload.usage.cache_write_tokens =:= 32).
 
 test(turn_context_payload_projects_canonical_ledger) :-
     Turn = _{context:_{context_pressure:false,

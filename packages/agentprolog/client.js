@@ -63,6 +63,7 @@ window.__ModuleLoader__.load({
         skills: [],
         roots: [],
         sessions: {},
+        providerCache: {},
         updatedAt: null,
         scope: budgetScope ? budgetScope.getSnapshot() : null,
         action: { kind: "idle", message: "", error: null },
@@ -81,6 +82,7 @@ window.__ModuleLoader__.load({
             skills: Array.isArray(nextState.skills) ? nextState.skills : prev.skills,
             roots: Array.isArray(nextState.roots) ? nextState.roots : prev.roots,
             sessions: nextState.sessions && typeof nextState.sessions === "object" ? nextState.sessions : prev.sessions,
+            providerCache: nextState.providerCache && typeof nextState.providerCache === "object" ? nextState.providerCache : prev.providerCache,
             updatedAt: nextState.updated_at || prev.updatedAt,
           }, extra || {});
         });
@@ -365,6 +367,8 @@ window.__ModuleLoader__.load({
       }
 
       var sessions = Object.values(state.sessions || {});
+      var providerCache = state.providerCache && typeof state.providerCache === "object" ? state.providerCache : {};
+      var providerRows = Object.keys(providerCache).map(function (key) { return providerCache[key]; }).filter(function (row) { return row && typeof row === "object"; });
       var runtime = state.runtime || {};
       var capabilities = runtime.capabilities && typeof runtime.capabilities === "object"
         ? Object.keys(runtime.capabilities).filter(function (key) { return runtime.capabilities[key] === true; }).join(", ")
@@ -372,7 +376,7 @@ window.__ModuleLoader__.load({
 
       return h("div", { style: { color: colors.text, maxWidth: "860px" } },
         h("h2", { style: { fontSize: "18px", margin: "0 0 4px" } }, "AgentProlog"),
-        h("p", { style: hintStyle() }, "Prolog-RLM runtime controls, budgets, context meters, and skill sources. Changes are live."),
+        h("p", { style: hintStyle() }, "Prolog-RLM runtime controls, budgets, context meters, provider cache hits, and skill sources. Changes are live."),
         state.error ? h("div", { style: errorStyle() }, "State error: " + state.error) : null,
         state.action && state.action.kind === "error" ? h("div", { style: errorStyle() }, state.action.error) : null,
         state.action && state.action.kind === "ok" ? h("div", { style: okStyle() }, state.action.message) : null,
@@ -469,11 +473,47 @@ window.__ModuleLoader__.load({
                       (usage.inputTokens !== undefined || usage.outputTokens !== undefined
                         ? " · in " + formatTokens(usage.inputTokens || 0) + " · out " + formatTokens(usage.outputTokens || 0)
                         : "") +
+                      (usage.cacheReadTokens !== undefined ? " · cache hits " + formatTokens(usage.cacheReadTokens) : "") +
+                      (usage.cacheWriteTokens !== undefined && usage.cacheWriteTokens > 0 ? " · cache writes " + formatTokens(usage.cacheWriteTokens) : "") +
                       (session.provider ? " · " + session.provider + (session.model ? "/" + session.model : "") : "") +
                       (session.lastError ? " · last error: " + session.lastError : "")
                     )
                   );
                 })
+              )
+        ),
+
+        h("div", { style: cardStyle() },
+          h("h3", { style: headingStyle() }, "Provider cache hits"),
+          h("p", { style: hintStyle() }, "Cumulative prompt cache reads (hits) and writes reported per Prolog-RLM provider. Hit rate is cache reads divided by total billed input (uncached + cache read + cache write)."),
+          providerRows.length === 0
+            ? h("p", { style: Object.assign({}, hintStyle(), { marginTop: "10px" }) }, "No provider cache telemetry yet. Start a turn to populate provider accounting.")
+            : h("div", { style: { overflowX: "auto", marginTop: "10px" } },
+                h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12px" } },
+                  h("thead", null,
+                    h("tr", null,
+                      ["Provider", "Turns", "Cache hits", "Cache writes", "Hit rate", "Uncached in", "Out"].map(function (label) {
+                        return h("th", {
+                          key: label,
+                          style: { textAlign: "left", padding: "4px 6px", color: colors.tertiary, fontWeight: 500, borderBottom: "1px solid " + colors.border },
+                        }, label);
+                      })
+                    )
+                  ),
+                  h("tbody", null,
+                    providerRows.map(function (stats) {
+                      return h("tr", { key: stats.provider },
+                        h("td", { style: { padding: "4px 6px", color: colors.text } }, String(stats.provider || "unknown")),
+                        h("td", { style: { padding: "4px 6px", color: colors.secondary } }, String(stats.turns || 0)),
+                        h("td", { style: { padding: "4px 6px", color: colors.text } }, formatTokens(stats.cacheReadTokens || 0)),
+                        h("td", { style: { padding: "4px 6px", color: colors.secondary } }, formatTokens(stats.cacheWriteTokens || 0)),
+                        h("td", { style: { padding: "4px 6px", color: colors.secondary } }, String(stats.cacheHitPercent || 0) + "%"),
+                        h("td", { style: { padding: "4px 6px", color: colors.secondary } }, formatTokens(stats.inputTokens || 0)),
+                        h("td", { style: { padding: "4px 6px", color: colors.secondary } }, formatTokens(stats.outputTokens || 0))
+                      );
+                    })
+                  )
+                )
               )
         ),
 
@@ -582,6 +622,9 @@ window.__ModuleLoader__.load({
         ),
         usage && (usage.inputTokens !== undefined || usage.outputTokens !== undefined)
           ? h("span", { style: { color: colors.tertiary } }, "in " + formatTokens(usage.inputTokens || 0) + " · out " + formatTokens(usage.outputTokens || 0))
+          : null,
+        usage && usage.cacheReadTokens !== undefined
+          ? h("span", { style: { color: colors.tertiary } }, "cache hits " + formatTokens(usage.cacheReadTokens || 0))
           : null,
         budgetText ? h("span", { style: { color: colors.tertiary } }, budgetText) : null,
         context && context.pressure ? h("span", { style: { color: colors.error } }, "context pressure") : null

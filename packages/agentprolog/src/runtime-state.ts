@@ -5,6 +5,42 @@ import type { ContextTelemetry } from "./context.js";
 import type { AgentPrologMode } from "./modes.js";
 import type { TurnOutcome } from "./router.js";
 
+/** Provider families supported by the pinned Prolog-RLM runtime. */
+export const SUPPORTED_PROVIDERS = [
+  "openrouter",
+  "nanogpt",
+  "openai_compatible",
+  "zai_coding",
+  "zai_codex",
+  "zai_claude",
+] as const;
+
+/** Cumulative per-provider prompt cache accounting exposed to the GUI. */
+export interface ProviderCacheStats {
+  readonly provider: string;
+  readonly turns: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+  readonly cacheHitPercent: number;
+  readonly lastUpdatedAt?: string;
+}
+
+interface MutableProviderCacheStats {
+  provider: string;
+  turns: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  lastUpdatedAt?: string;
+}
+
+function usageCount(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0;
+}
+
 /** Public, JSON-safe view of one session's AgentProlog runtime state. */
 export interface SessionRuntimeState {
   readonly sessionId: string;
@@ -45,6 +81,39 @@ interface MutableSessionState {
  */
 export class RuntimeStateStore {
   private readonly sessions = new Map<string, MutableSessionState>();
+  private readonly providerCache = new Map<string, MutableProviderCacheStats>();
+
+  constructor(providers: readonly string[] = SUPPORTED_PROVIDERS) {
+    for (const provider of providers) this.ensureProvider(provider);
+  }
+
+  private ensureProvider(provider: string): MutableProviderCacheStats {
+    let stats = this.providerCache.get(provider);
+    if (stats === undefined) {
+      stats = {
+        provider,
+        turns: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      };
+      this.providerCache.set(provider, stats);
+    }
+    return stats;
+  }
+
+  private recordProviderUsage(provider: string, usage: TokenUsage | undefined): void {
+    const stats = this.ensureProvider(provider);
+    stats.turns += 1;
+    if (usage !== undefined) {
+      stats.inputTokens += usageCount(usage.inputTokens);
+      stats.outputTokens += usageCount(usage.outputTokens);
+      stats.cacheReadTokens += usageCount(usage.cacheReadTokens);
+      stats.cacheWriteTokens += usageCount(usage.cacheWriteTokens);
+    }
+    stats.lastUpdatedAt = new Date().toISOString();
+  }
 
   private ensure(sessionId: string): MutableSessionState {
     let state = this.sessions.get(sessionId);
@@ -86,6 +155,7 @@ export class RuntimeStateStore {
 
   markTurnSuccess(sessionId: string, outcome: TurnOutcome, durationMs: number, budgets: BudgetValues): void {
     const state = this.ensure(sessionId);
+    this.recordProviderUsage(outcome.provider, outcome.usage);
     state.busy = false;
     state.turns += 1;
     state.mode = outcome.mode;
@@ -117,6 +187,25 @@ export class RuntimeStateStore {
     const result: Record<string, SessionRuntimeState> = {};
     for (const [sessionId, state] of this.sessions) {
       result[sessionId] = { ...state };
+    }
+    return result;
+  }
+
+  providerCacheSnapshot(): Record<string, ProviderCacheStats> {
+    const result: Record<string, ProviderCacheStats> = {};
+    for (const [provider, stats] of this.providerCache) {
+      const totalInput = stats.inputTokens + stats.cacheReadTokens + stats.cacheWriteTokens;
+      const cacheHitPercent = totalInput > 0 ? Math.round((stats.cacheReadTokens * 100) / totalInput) : 0;
+      result[provider] = {
+        provider,
+        turns: stats.turns,
+        inputTokens: stats.inputTokens,
+        outputTokens: stats.outputTokens,
+        cacheReadTokens: stats.cacheReadTokens,
+        cacheWriteTokens: stats.cacheWriteTokens,
+        cacheHitPercent,
+        ...(stats.lastUpdatedAt === undefined ? {} : { lastUpdatedAt: stats.lastUpdatedAt }),
+      };
     }
     return result;
   }

@@ -298,6 +298,10 @@ describe("agentProlog DSH plugin", () => {
     expect(ctx.settings?.registrations.has("agentprolog")).toBe(true);
     expect(service.state()).toMatchObject({
       budgets: { maxIterations: 2, maxTotalTokens: 1000, timeLimit: 30 },
+      providerCache: {
+        openrouter: { provider: "openrouter", turns: 0, cacheReadTokens: 0, cacheHitPercent: 0 },
+        nanogpt: { provider: "nanogpt", turns: 0, cacheReadTokens: 0, cacheHitPercent: 0 },
+      },
     });
 
     ctx.settings!.update("agentprolog", { maxIterations: 7, maxTotalTokens: 4096 });

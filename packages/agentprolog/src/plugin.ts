@@ -332,6 +332,7 @@ export async function apply(
       skills: skillsManager.listSkills(),
       roots: skillsManager.listRoots(),
       sessions: runtimeState.snapshot(),
+      providerCache: runtimeState.providerCacheSnapshot(),
       updated_at: new Date().toISOString(),
     });
     const service: AgentPrologService = {

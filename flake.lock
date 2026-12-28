@@ -60,16 +60,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1789104822,
-        "narHash": "sha256-QqDuuM+V5+myQ1ys5Xz/IJFbrhDWxcLmlELUyU984J8=",
+        "lastModified": 1798437261,
+        "narHash": "sha256-ubcIHv+HvdEorJIyCqOHkZWF4IQZzPdJKG0eVvmmyhs=",
         "ref": "refs/heads/main",
-        "rev": "51d2530f0e18c84cff860b7c0bf3afcc3c488057",
-        "revCount": 769,
+        "rev": "39f21e6f8f841fbcb6f4ee2c4b4cc557cbe12ac3",
+        "revCount": 834,
         "type": "git",
         "url": "https://git.starintel.actor/nsaspy/prolog-rlm"
       },
       "original": {
-        "rev": "51d2530f0e18c84cff860b7c0bf3afcc3c488057",
+        "rev": "39f21e6f8f841fbcb6f4ee2c4b4cc557cbe12ac3",
         "type": "git",
         "url": "https://git.starintel.actor/nsaspy/prolog-rlm"
       }

@@ -9,7 +9,7 @@
     # public `prolog_rlm` pack built by that flake; bump this pin together
     # with the downstream streaming integration.
     prolog-rlm = {
-      url = "git+https://git.starintel.actor/nsaspy/prolog-rlm?rev=51d2530f0e18c84cff860b7c0bf3afcc3c488057";
+      url = "git+https://git.starintel.actor/nsaspy/prolog-rlm?rev=39f21e6f8f841fbcb6f4ee2c4b4cc557cbe12ac3";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -21,7 +21,7 @@
         swiProlog = pkgs.swi-prolog;
         prologRlm = prolog-rlm.packages.${system}.prolog-rlm;
         prologRlmPack = "${prologRlm}/share/swi-prolog/pack";
-        prologRlmRev = "51d2530f0e18c84cff860b7c0bf3afcc3c488057";
+        prologRlmRev = "39f21e6f8f841fbcb6f4ee2c4b4cc557cbe12ac3";
 
         # Persistent Prolog sidecar consumed by the DSH plugin as
         # config.command. The wrapper pins both the SWI-Prolog build and the
@@ -40,7 +40,9 @@
             packRoot="$out/share/swi-prolog/pack"
             mkdir -p "$packRoot/prolog_rlm" "$out/lib/agentprolog" "$out/bin"
             cp -r "${prologRlmPack}/prolog_rlm/." "$packRoot/prolog_rlm/"
-            cp -r "${prolog-rlm}/skills" "$packRoot/prolog_rlm/skills"
+            if [ ! -e "$packRoot/prolog_rlm/skills" ]; then
+              cp -r "${prolog-rlm}/skills" "$packRoot/prolog_rlm/skills"
+            fi
             cp *.pl "$out/lib/agentprolog/"
             makeWrapper ${swiProlog}/bin/swipl "$out/bin/agentprolog-sidecar" \
               --add-flags "-q" \

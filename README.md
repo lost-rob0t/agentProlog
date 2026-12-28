@@ -73,6 +73,13 @@ can resolve its package metadata; no DSH core files are patched.
   plus settings-section meters with token/limit/pressure readings. Session
   header mode buttons switch `/direct`, `/symbolic`, and `/symbolic-recursive`
   through the existing commands.
+- **Provider cache hits** — normalized provider usage preserves prompt cache
+  reads/writes for every pinned Prolog-RLM provider family (OpenRouter,
+  NanoGPT, generic OpenAI-compatible, Z.AI Coding/Responses/Anthropic). The
+  plugin accumulates per-provider turns, cache hits, cache writes, hit rate,
+  uncached input, and output across sessions in `/agentprolog/state`, and the
+  settings section renders a per-provider cache table plus per-session cache
+  readings in the context meters and composer dock.
 - **Skills** — the settings section lists the loaded catalog and loads skills
   from a local directory, a git repository URL (shallow clone into
   `~/.local/state/agentprolog/skills`), or a raw `SKILL.md` URL. Every source is

@@ -50,6 +50,7 @@ describe("AgentProlog browser plugin bundle", () => {
         skills: [{ name: "rlm-operate", description: "core" }],
         roots: [],
         sessions: {},
+        providerCache: { openrouter: { provider: "openrouter", turns: 1, cacheReadTokens: 64, cacheWriteTokens: 0, cacheHitPercent: 64 } },
         updated_at: "2026-12-28T00:00:00Z",
       },
     }), { status: 200, headers: { "content-type": "application/json" } }));
@@ -92,12 +93,13 @@ describe("AgentProlog browser plugin bundle", () => {
       refresh: () => Promise<void>;
       saveBudgets: (edits: unknown[]) => Promise<boolean>;
       loadDir: (path: string) => Promise<boolean>;
-      hooks: { app: { getSnapshot: () => { budgets: Record<string, number>; skills: Array<{ name: string }> } } };
+      hooks: { app: { getSnapshot: () => { budgets: Record<string, number>; skills: Array<{ name: string }>; providerCache: Record<string, { cacheReadTokens: number }> } } };
     };
     await sectionFace.refresh();
     expect(fakeFetch).toHaveBeenCalledWith("/agentprolog/state", expect.anything());
     expect(sectionFace.hooks.app.getSnapshot().budgets).toEqual({ maxIterations: 4 });
     expect(sectionFace.hooks.app.getSnapshot().skills.map(skill => skill.name)).toEqual(["rlm-operate"]);
+    expect(sectionFace.hooks.app.getSnapshot().providerCache.openrouter?.cacheReadTokens).toBe(64);
 
     const dockFace = registrations[1]!.def.inject?.() as { hooks: { app: unknown }; refresh: () => Promise<void> };
     expect(dockFace.hooks.app).toBe(sectionFace.hooks.app);

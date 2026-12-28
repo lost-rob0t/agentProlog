@@ -13,7 +13,12 @@ export {
   type BudgetValues,
   type MutableTurnOptions,
 } from "./budgets.js";
-export { RuntimeStateStore, type SessionRuntimeState } from "./runtime-state.js";
+export {
+  RuntimeStateStore,
+  SUPPORTED_PROVIDERS,
+  type ProviderCacheStats,
+  type SessionRuntimeState,
+} from "./runtime-state.js";
 export { modeCommandDefinitions } from "./commands.js";
 export { SidecarTransport, type SidecarOptions } from "./sidecar.js";
 export { Bridge } from "./bridge.js";

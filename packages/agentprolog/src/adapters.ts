@@ -110,22 +110,34 @@ function tokenCount(value: unknown): number | undefined {
  * validation, which in turn broke `session.history` and left the Web UI with
  * an unreadable transcript.
  */
+function detailTokenCount(details: unknown, key: string): number | undefined {
+  return isRecord(details) ? tokenCount(details[key]) : undefined;
+}
+
 function normalizeUsage(value: unknown): TokenUsage | undefined {
   if (!isRecord(value)) return undefined;
   const promptTotal = tokenCount(value.prompt_tokens) ?? tokenCount(value.input_tokens);
   const completion = tokenCount(value.completion_tokens) ?? tokenCount(value.output_tokens);
   if (promptTotal === undefined && completion === undefined) return undefined;
 
-  const details = isRecord(value.prompt_tokens_details) ? value.prompt_tokens_details : undefined;
   const completionDetails = isRecord(value.completion_tokens_details) ? value.completion_tokens_details : undefined;
   const cacheRead = tokenCount(value.cacheReadTokens) ??
+    tokenCount(value.cache_read_tokens) ??
     tokenCount(value.prompt_cache_hit_tokens) ??
-    (details === undefined ? undefined : tokenCount(details.cached_tokens));
-  const cacheWrite = tokenCount(value.cacheWriteTokens) ?? tokenCount(value.cache_write_tokens);
+    tokenCount(value.cache_read_input_tokens) ??
+    detailTokenCount(value.prompt_tokens_details, "cached_tokens") ??
+    detailTokenCount(value.input_tokens_details, "cached_tokens");
+  const cacheWrite = tokenCount(value.cacheWriteTokens) ??
+    tokenCount(value.cache_write_tokens) ??
+    tokenCount(value.cache_creation_input_tokens) ??
+    detailTokenCount(value.prompt_tokens_details, "cache_creation_tokens") ??
+    detailTokenCount(value.prompt_tokens_details, "cache_write_tokens") ??
+    detailTokenCount(value.input_tokens_details, "cache_creation_tokens") ??
+    detailTokenCount(value.input_tokens_details, "cache_write_tokens");
   const reasoning = tokenCount(value.reasoningTokens) ??
     (completionDetails === undefined ? undefined : tokenCount(completionDetails.reasoning_tokens));
   const directInput = tokenCount(value.inputTokens);
-  const inputTokens = directInput ?? Math.max(0, (promptTotal ?? 0) - (cacheRead ?? 0));
+  const inputTokens = directInput ?? Math.max(0, (promptTotal ?? 0) - (cacheRead ?? 0) - (cacheWrite ?? 0));
 
   return {
     inputTokens,
