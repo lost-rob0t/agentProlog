@@ -127,8 +127,11 @@ interface WebServerLike {
  * composition provides one. Headless/TUI compositions simply skip it.
  */
 export function registerAgentPrologGui(ctx: Context, provider: AgentPrologGuiStateProvider): (() => void) | undefined {
+  // Cordis only exposes injected services as properties; read the optional
+  // webServer through ctx.get() so headless/TUI compositions without an
+  // injected webServer still start instead of throwing.
   const get = (ctx as unknown as { get?: (name: string) => unknown }).get;
-  const webServer = (get?.call(ctx, "webServer") ?? (ctx as unknown as { webServer?: unknown }).webServer) as WebServerLike | undefined;
+  const webServer = get?.call(ctx, "webServer") as WebServerLike | undefined;
   if (webServer === undefined || typeof webServer.register !== "function") return undefined;
   return webServer.register({
     kind: "prefix",
