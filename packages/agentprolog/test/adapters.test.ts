@@ -119,6 +119,58 @@ describe("mode adapters", () => {
     });
   });
 
+  it("normalizes canonical sidecar cache usage and subtracts cache writes from uncached input", async () => {
+    const harness = makeHarness();
+    const pending = executeTurnViaBridge(harness.bridge, { sessionId: "s1", text: "hi", mode: "direct", options: {} });
+    harness.respond({
+      payload: {
+        text: "ok",
+        provider: "nanogpt",
+        model: "meta/muse-ember-1.1",
+        usage: {
+          prompt_tokens: 1000,
+          completion_tokens: 20,
+          total_tokens: 1020,
+          cache_read_tokens: 640,
+          cache_write_tokens: 32,
+        },
+      },
+    });
+    const outcome = await pending;
+    expect(outcome.usage).toEqual({
+      inputTokens: 328,
+      outputTokens: 20,
+      cacheReadTokens: 640,
+      cacheWriteTokens: 32,
+    });
+  });
+
+  it("normalizes Anthropic and Responses cache aliases", async () => {
+    const harness = makeHarness();
+    const pending = executeTurnViaBridge(harness.bridge, { sessionId: "s1", text: "hi", mode: "direct", options: {} });
+    harness.respond({
+      payload: {
+        text: "ok",
+        provider: "zai_claude",
+        model: "glm-5.3",
+        usage: {
+          prompt_tokens: 850,
+          completion_tokens: 20,
+          total_tokens: 870,
+          cache_read_input_tokens: 700,
+          cache_creation_input_tokens: 50,
+        },
+      },
+    });
+    const outcome = await pending;
+    expect(outcome.usage).toEqual({
+      inputTokens: 100,
+      outputTokens: 20,
+      cacheReadTokens: 700,
+      cacheWriteTokens: 50,
+    });
+  });
+
   it("parses canonical context ledger telemetry from the turn response", async () => {
     const harness = makeHarness();
     const pending = executeTurnViaBridge(harness.bridge, {

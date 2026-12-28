@@ -534,10 +534,11 @@ payload_model(Payload, Model) :-
     ;   true
     ).
 
-%% NanoGPT is an OpenAI-compatible chat-completions endpoint; the generic
-%% prolog-rlm provider constructor keeps the credential as an env reference
-%% (NANOGPT_API_KEY) so no secret enters the provider term. The model
-%% defaults to NANOGPT_MODEL, then openai/gpt-4o-mini.
+%% NanoGPT uses the canonical prolog-rlm nanogpt provider constructor so
+%% per-provider accounting and cache telemetry stay attributed to nanogpt
+%% rather than the generic openai_compatible family. The credential remains an
+%% env reference (NANOGPT_API_KEY); the model defaults to NANOGPT_MODEL, then
+%% openai/gpt-4o-mini.
 nanogpt_provider(Model0, Provider, Model) :-
     (   var(Model0)
     ->  (   getenv('NANOGPT_MODEL', Candidate),
@@ -547,11 +548,7 @@ nanogpt_provider(Model0, Provider, Model) :-
         )
     ;   Model = Model0
     ),
-    rlm_chain:openai_compatible_provider(
-        'https://api.nano-gpt.com/api/v1/chat/completions',
-        env('NANOGPT_API_KEY'),
-        Model,
-        Provider).
+    rlm_chain:nanogpt_provider(Model, Provider).
 
 turn_payload(Turn, Model, ProviderName, Mode, Payload) :-
     AssistantText = Turn.assistant.content,
