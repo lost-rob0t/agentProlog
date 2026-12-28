@@ -170,14 +170,30 @@ test(keyless_conversation_emits_planner_delta_before_distinct_final_answer) :-
     assertion(Reply.status == "ok"),
     assertion(Reply.payload.text == "Hello").
 
+test(payload_budget_updates_include_time_limit_without_duplicate_keys) :-
+    Payload = _{provider:"nanogpt",
+                max_model_calls:8,
+                max_tool_calls:8,
+                max_total_tokens:32768,
+                time_limit:900},
+    Frame = _{session_id:"budget-session", request_id:"budget-turn"},
+    agentprolog_dsh_sidecar:completion_options("direct", Payload, token_sentinel, Frame, Options),
+    memberchk(budget(Budget), Options),
+    assertion(Budget.time_limit =:= 900),
+    assertion(Budget.max_model_calls =:= 8),
+    assertion(Budget.max_tool_calls =:= 8),
+    assertion(Budget.max_total_tokens =:= 32768),
+    assertion(Budget.max_recursion_depth =:= 0).
+
 test(direct_mode_with_host_tools_uses_native_loop_and_tool_capabilities) :-
+    tmp_file(agentprolog_native_effect, EffectFile),
     bridge_tool_specs(Tools),
     setup_call_cleanup(
+        setenv('AGENTPROLOG_EFFECT_STORE', EffectFile),
         ( agentprolog_tools:runtime_open,
           agentprolog_tools:configure_bridge("http://127.0.0.1:1/bridge_invoke", "tok", Tools, ConfigureOutcome),
-          assertion(ConfigureOutcome == ok([generate_image]))
-        ),
-        ( agentprolog_tools:tool_registry(Registry),
+          assertion(ConfigureOutcome == ok([generate_image])),
+          agentprolog_tools:tool_registry(Registry),
           Base = [provider(provider_sentinel)],
           agentprolog_dsh_sidecar:mode_options("direct", openai_compatible, Base, Options),
           memberchk(capabilities(Capabilities), Options),
@@ -193,7 +209,8 @@ test(direct_mode_with_host_tools_uses_native_loop_and_tool_capabilities) :-
           agentprolog_dsh_sidecar:conversation_options("symbolic", Options2, SymbolicOptions),
           assertion(\+ memberchk(strategy(native), SymbolicOptions))
         ),
-        agentprolog_tools:runtime_close).
+        ( setenv('AGENTPROLOG_EFFECT_STORE', ''),
+          catch(agentprolog_tools:runtime_close, _, true) )).
 
 test(proxy_tool_invokes_host_bridge_through_effect_store_and_authority) :-
     tmp_file(agentprolog_bridge_effect, EffectFile),

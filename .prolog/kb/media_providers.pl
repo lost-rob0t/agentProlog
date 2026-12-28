@@ -36,3 +36,4 @@ media_bridge_contract(sidecar_authority, 'session.start sets rlm_set_authority(s
 media_bridge_contract(output_confinement, 'generated files stay under workspace outputDir (default generated/media)').
 media_bridge_contract(direct_strategy, 'direct mode uses strategy(native) when host tools are registered').
 media_bridge_contract(json_schema_normalization, 'sidecar converts JSON-decoded type/required/items strings to atoms before rlm_tool registration').
+media_bridge_contract(budget_merge, 'payload budget updates (time_limit + call/token caps) merge into the mode budget without duplicate keys; special budget_value clauses are cut-disjoint').

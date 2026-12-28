@@ -473,12 +473,12 @@ payload_budget_updates(Payload, Updates) :-
     ;   dict_create(Updates, budget_updates, Pairs)
     ).
 
-budget_value(max_recursion_depth, Raw, Value) :-
+budget_value(max_recursion_depth, Raw, Value) :- !,
     (   integer(Raw), Raw >= 0
     ->  Value = Raw
     ;   throw(error(invalid_budget_field(max_recursion_depth, Raw), _))
     ).
-budget_value(time_limit, Raw, Value) :-
+budget_value(time_limit, Raw, Value) :- !,
     (   number(Raw), Raw > 0
     ->  Value = Raw
     ;   throw(error(invalid_budget_field(time_limit, Raw), _))
