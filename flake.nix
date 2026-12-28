@@ -19,11 +19,36 @@
         pkgs = import nixpkgs { inherit system; };
         upstream = prolog-rlm.packages.${system}.default;
         upstreamSwipl = "${upstream}/bin/prolog-rlm-swipl";
+        prologRlmPack = "${upstream}/share/swi-prolog/pack";
         agentProlog = pkgs.writeShellApplication {
           name = "agentProlog";
           runtimeInputs = [ upstream ];
           text = ''
             exec ${upstreamSwipl} -q -g "use_module(library(rlm)),writeln('AgentProlog runtime ready'),halt" -- "$@"
+          '';
+        };
+        sidecar = pkgs.stdenvNoCC.mkDerivation {
+          pname = "agentprolog-sidecar";
+          version = "0.1.0";
+          src = ./prolog;
+          dontBuild = true;
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+          installPhase = ''
+            runHook preInstall
+            packRoot="$out/share/swi-prolog/pack"
+            mkdir -p "$packRoot/prolog_rlm" "$out/lib/agentprolog" "$out/bin"
+            cp -r "${prologRlmPack}/prolog_rlm/." "$packRoot/prolog_rlm/"
+            if [ ! -e "$packRoot/prolog_rlm/skills" ]; then
+              cp -r "${prolog-rlm}/skills" "$packRoot/prolog_rlm/skills"
+            fi
+            cp *.pl "$out/lib/agentprolog/"
+            makeWrapper ${pkgs.swi-prolog}/bin/swipl "$out/bin/agentprolog-sidecar" \
+              --add-flags "-q" \
+              --add-flags "-s $out/lib/agentprolog/agentprolog_dsh_sidecar.pl" \
+              --add-flags "--" \
+              --add-flags "stdio" \
+              --prefix SWIPL_PACK_PATH : "$packRoot"
+            runHook postInstall
           '';
         };
         agentPrologZaraRuntime = pkgs.writeShellApplication {
@@ -36,10 +61,12 @@
       in {
         packages.agentProlog = agentProlog;
         packages.agentProlog-zara-runtime = agentPrologZaraRuntime;
+        packages.agentprolog-sidecar = sidecar;
         packages.default = agentProlog;
 
         apps.agentProlog = flake-utils.lib.mkApp { drv = agentProlog; };
         apps.zara-runtime = flake-utils.lib.mkApp { drv = agentPrologZaraRuntime; };
+        apps.sidecar = flake-utils.lib.mkApp { drv = sidecar; };
         apps.default = self.apps.${system}.agentProlog;
 
         devShells.default = pkgs.mkShell {
