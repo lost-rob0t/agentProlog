@@ -1,0 +1,22 @@
+name: prolog-rlm-tools
+
+on:
+  pull_request:
+    paths:
+      - "packages/prolog-rlm-tools/**"
+      - ".github/workflows/prolog-rlm-tools.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  protocol:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Tools proxy tests
+        working-directory: packages/prolog-rlm-tools
+        run: npm test
