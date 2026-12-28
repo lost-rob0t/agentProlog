@@ -140,8 +140,9 @@ tool_dict_schema(Dict, Schema, Name, TimeLimit) :-
     Name \== '',
     get_dict(description, Dict, Description0),
     text_value(Description0, Description),
-    get_dict(parameters, Dict, Arguments),
-    is_dict(Arguments),
+    get_dict(parameters, Dict, Arguments0),
+    is_dict(Arguments0),
+    normalize_schema(Arguments0, Arguments),
     get_dict(effect, Dict, Effect0),
     text_atom(Effect0, Effect),
     (   get_dict(time_limit_seconds, Dict, TL0), number(TL0), TL0 > 0
@@ -161,6 +162,43 @@ tool_dict_schema(Dict, Schema, Name, TimeLimit) :-
                  result:_{type:any},
                  limits:_{time_limit:TimeLimit, max_output_bytes:MaxBytes}
              }.
+
+/* -------------------------------------------------------------------------
+ * JSON schema normalization
+ *
+ * JSON frames decode strings as SWI strings, while rlm_tool schema
+ * validation expects atoms for `type` keywords and `required` field names.
+ * Normalize those recursively so DSH tool schemas register unchanged.
+ * ---------------------------------------------------------------------- */
+
+normalize_schema(Schema0, Schema) :-
+    is_dict(Schema0),
+    !,
+    dict_pairs(Schema0, Tag, Pairs0),
+    maplist(normalize_schema_pair, Pairs0, Pairs),
+    dict_pairs(Schema, Tag, Pairs).
+normalize_schema(Schema, Schema).
+
+normalize_schema_pair(type-Value0, type-Value) :- !,
+    text_atom(Value0, Value).
+normalize_schema_pair(required-Value0, required-Value) :- !,
+    (   is_list(Value0)
+    ->  maplist(text_atom, Value0, Value)
+    ;   Value = Value0
+    ).
+normalize_schema_pair(properties-Value0, properties-Value) :- !,
+    (   is_dict(Value0)
+    ->  dict_pairs(Value0, Tag, Pairs0),
+        maplist(normalize_property_pair, Pairs0, Pairs),
+        dict_pairs(Value, Tag, Pairs)
+    ;   Value = Value0
+    ).
+normalize_schema_pair(items-Value0, items-Value) :- !,
+    normalize_schema(Value0, Value).
+normalize_schema_pair(Key-Value, Key-Value).
+
+normalize_property_pair(Name-Schema0, Name-Schema) :-
+    normalize_schema(Schema0, Schema).
 
 /* -------------------------------------------------------------------------
  * Registry views

@@ -66,11 +66,14 @@ bridge_tool_specs([
     _{name:"generate_image",
       description:"Generate an image through the host bridge",
       effect:"network_write",
-      parameters:_{type:object,
-                   required:[prompt],
+      parameters:_{type:"object",
+                   required:["prompt"],
                    additional_properties:false,
-                   properties:_{prompt:_{type:string},
-                                 model:_{type:string}}},
+                   properties:_{prompt:_{type:"string"},
+                                 model:_{type:"string"},
+                                 kind:_{type:"string", enum:["image", "video"]},
+                                 references:_{type:"array",
+                                              items:_{type:"string"}}}},
       time_limit_seconds:5,
       max_output_bytes:65536}
 ]).
