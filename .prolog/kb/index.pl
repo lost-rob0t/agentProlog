@@ -33,3 +33,5 @@
 :- use_module('streaming-boundary.pl').
 :- use_module('media_providers.pl').
 :- use_module('gui_plugin.pl').
+:- include('architecture.pl').
+:- include('tooling.pl').

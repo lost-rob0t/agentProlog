@@ -7,10 +7,12 @@ import {
   ModeRouter,
   parseMode,
   PROTOCOL_VERSION,
+  ProtocolError,
   type Bridge,
   type RequestFrame,
+  type AgentPrologMode,
 } from "@agentprolog/dsh";
-import { helpText, parseInput, resolveModeCommand } from "./commands.js";
+import { helpText, parseInput, resolveModeCommand, inventoryCommand } from "./commands.js";
 import { dim, Spinner } from "./render.js";
 
 export interface AppTransport {
@@ -26,6 +28,8 @@ export interface AppOptions {
   readonly input: NodeJS.ReadableStream;
   readonly output: NodeJS.WritableStream;
   readonly tty: boolean;
+  /** Shared with the canonical turn adapter; optional for embedding hosts. */
+  readonly budgetOverridesFor?: (mode: AgentPrologMode) => Record<string, number>;
 }
 
 /**
@@ -48,15 +52,18 @@ export class App {
     return this.options.sessionId;
   }
 
-  banner(info: { runtime: string; protocolVersion: number; skills: readonly string[]; sidecar: string }): void {
+  banner(info: { runtime: string; protocolVersion: number; skills: readonly string[]; sidecar: string; sessionId?: string; resumed?: boolean }): void {
     const { output, tty } = this.options;
     const line = (text: string): void => void output.write(`${text}\n`);
     line(`${dim(tty, "AgentProlog TUI")} — prolog-rlm runtime (protocol v${info.protocolVersion})`);
     line(dim(tty, `sidecar: ${info.sidecar}`));
+    if (info.sessionId) {
+      line(dim(tty, `session: ${info.sessionId} (${info.resumed ? "resumed" : "new"})`));
+    }
     if (info.skills.length > 0) {
       line(dim(tty, `skills: ${info.skills.join(", ")}`));
     }
-    line(dim(tty, "/direct  /symbolic  /symbolic-recursive  —  /help lists all commands"));
+    line(dim(tty, "/direct  /direct-rlm  /symbolic  /symbolic-recursive  —  /help lists all commands"));
     line("");
   }
 
@@ -107,7 +114,9 @@ export class App {
       if (parsed.kind === "command") {
         await this.handleCommand(parsed);
       } else {
-        await this.submitTurn(parsed.text);
+        const inventory = inventoryCommand(parsed.text);
+        if (inventory) await this.handleCommand({ name: inventory, args: "" });
+        else await this.submitTurn(parsed.text);
       }
     } catch (error) {
       // Stopping intentionally rejects in-flight requests (bridge disposal);
@@ -153,7 +162,7 @@ export class App {
   private async handleCommand(parsed: { name: string; args: string }): Promise<void> {
     const modeCommand = resolveModeCommand(parsed.name);
     if (modeCommand) {
-      this.options.router.setMode(this.options.sessionId, modeCommand);
+      await this.setMode(modeCommand);
       this.printLine(`◈ Mode: ${modeCommand}`);
       return;
     }
@@ -161,14 +170,95 @@ export class App {
       case "mode": {
         if (parsed.args) {
           if (!isMode(parsed.args)) {
-            this.printLine(`✗ unknown mode "${parsed.args}" — one of: direct, symbolic, symbolic-recursive`);
+            this.printLine(`✗ unknown mode "${parsed.args}" — one of: direct, direct-rlm, symbolic, symbolic-recursive`);
             return;
           }
-          this.options.router.setMode(this.options.sessionId, parseMode(parsed.args));
+          await this.setMode(parseMode(parsed.args));
           this.printLine(`◈ Mode: ${parsed.args}`);
           return;
         }
-        this.printLine(`Mode: ${this.options.router.resolveMode(this.options.sessionId)}`);
+        const state = await this.inspectSession();
+        this.printLine(`Mode: ${state.mode}`);
+        return;
+      }
+      case "status": {
+        const state = await this.inspectSession();
+        this.printLine(`Session: ${state.session_id} · mode: ${state.mode} · ${state.busy ? "running" : "idle"}`);
+        if (typeof state.compaction === "object" && state.compaction !== null && "state" in state.compaction) {
+          this.printLine("Compaction: " + String(state.compaction.state));
+        }
+        return;
+      }
+      case "budget": {
+        const mode = this.options.router.resolveMode(this.options.sessionId);
+        const overrides = this.options.budgetOverridesFor?.(mode);
+        if (!overrides) {
+          this.printLine("Budget controls unavailable in this frontend.");
+          return;
+        }
+        if (!parsed.args) {
+          const entries = Object.entries(overrides).map(([key, value]) => key + "=" + value);
+          this.printLine(entries.length ? "Budget overrides (" + mode + "): " + entries.join(", ") : "Budget (" + mode + "): runtime defaults (8192 total tokens upstream)");
+          return;
+        }
+        if (parsed.args === "reset") {
+          for (const key of Object.keys(overrides)) delete overrides[key];
+          this.printLine("Budget (" + mode + "): runtime defaults restored.");
+          return;
+        }
+        const [field, raw, ...extra] = parsed.args.split(/\s+/u);
+        const fields: Record<string, string> = {
+          tokens: "max_total_tokens", "model-calls": "max_model_calls",
+          "tool-calls": "max_tool_calls", iterations: "max_iterations",
+        };
+        const key = field ? fields[field] : undefined;
+        const maximum = field === "tokens" ? 131072 : 128;
+        if (!key || !raw || extra.length > 0 || !/^\d+$/u.test(raw) ||
+            !Number.isSafeInteger(Number(raw)) || Number(raw) < 1 || Number(raw) > maximum) {
+          this.printLine("Usage: /budget tokens <1..131072> | model-calls|tool-calls|iterations <1..128> | reset");
+          return;
+        }
+        overrides[key] = Number(raw);
+        this.printLine("Budget override (" + mode + "): " + key + "=" + raw + " (next turn in this mode)");
+        return;
+      }
+      case "kb": {
+        const result = await this.request("session.kb");
+        const rows = Array.isArray(result.observations) ? result.observations : [];
+        this.printLine("Project KB: " + String(result.count ?? rows.length) + " model-derived observations");
+        for (const row of rows) {
+          if (typeof row === "object" && row !== null &&
+              typeof row.kind === "string" && typeof row.text === "string") {
+            this.printLine("• " + row.kind + " — " + row.text);
+          }
+        }
+        if (result.truncated === true) this.printLine("… truncated to 100 observations");
+        return;
+      }
+      case "tools": {
+        const result = await this.request("tool.list");
+        const tools = Array.isArray(result.tools) ? result.tools : [];
+        if (tools.length === 0) this.printLine("No tools registered for this session.");
+        for (const tool of tools) {
+          if (typeof tool === "object" && tool !== null && typeof tool.name === "string") {
+            this.printLine(`• ${tool.name}${typeof tool.description === "string" ? ` — ${tool.description}` : ""}`);
+          }
+        }
+        return;
+      }
+      case "skill": {
+        if (parsed.args === "reset") {
+          const result = await this.request("skill.reset");
+          this.printLine(`Skills reset (${Array.isArray(result.skills) ? result.skills.length : 0} core skills).`);
+          return;
+        }
+        if (parsed.args.startsWith("load ") && parsed.args.slice(5).trim()) {
+          const path = parsed.args.slice(5).trim();
+          const result = await this.request("skill.load", { roots: [{ source: "project", path }] });
+          this.printLine(`Skills loaded (${String(result.loaded ?? 0)} total).`);
+          return;
+        }
+        this.printLine("Usage: /skill load <root> | /skill reset");
         return;
       }
       case "skills": {
@@ -201,6 +291,38 @@ export class App {
     }
   }
 
+  private async request(operation: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    const response = await this.options.transport.request({
+      version: PROTOCOL_VERSION,
+      request_id: `tui-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+      session_id: this.options.sessionId,
+      operation,
+      payload,
+    });
+    return (response.payload ?? {}) as Record<string, unknown>;
+  }
+
+  private async inspectSession(): Promise<{ session_id: string; mode: string; busy: boolean; compaction?: { state: string } }> {
+    const state = await this.request("session.inspect");
+    if (
+      state.session_id !== this.options.sessionId ||
+      !isMode(state.mode) ||
+      typeof state.busy !== "boolean"
+    ) {
+      throw new ProtocolError("invalid_session_state", "sidecar returned incomplete or mismatched session inspection");
+    }
+    return { session_id: state.session_id, mode: state.mode, busy: state.busy,
+      ...(typeof state.compaction === "object" && state.compaction !== null &&
+          typeof (state.compaction as Record<string, unknown>).state === "string"
+        ? { compaction: state.compaction as { state: string } } : {}) };
+  }
+
+  private async setMode(mode: ReturnType<typeof parseMode>): Promise<void> {
+    const result = await this.request("session.mode", { mode });
+    if (result.mode !== mode) throw new Error("sidecar returned a different mode");
+    this.options.router.setMode(this.options.sessionId, mode);
+  }
+
   private async submitTurn(text: string): Promise<void> {
     if (this.turnActive) {
       this.printLine(dim(this.options.tty, "… a turn is already running; Ctrl+C cancels it"));
@@ -219,6 +341,11 @@ export class App {
       spinner.stop();
       this.printLine(`⏺ ${outcome.text}`);
       this.printLine(dim(this.options.tty, `  ${outcome.provider}/${outcome.model ?? "default"} · mode: ${outcome.mode}`));
+      const compaction = outcome.meta?.compaction;
+      if (typeof compaction === "object" && compaction !== null && "state" in compaction &&
+          (compaction.state === "published" || compaction.state === "failed")) {
+        this.printLine("Compaction: " + String(compaction.state));
+      }
     } catch (error) {
       spinner.stop();
       this.printError(error);
@@ -232,6 +359,15 @@ export class App {
     const code = typeof protocol?.code === "string" ? protocol.code : "error";
     const message = error instanceof Error ? error.message : String(error);
     this.printLine(`✗ [${code}] ${message}`);
+    if (error instanceof ProtocolError) {
+      const compaction = error.runtimeMeta?.compaction;
+      if (typeof compaction === "object" && compaction !== null && "state" in compaction) {
+        const usage = "usage" in compaction ? compaction.usage : undefined;
+        const tokens = typeof usage === "object" && usage !== null && "total_tokens" in usage
+          ? " · " + String(usage.total_tokens) + " compaction tokens" : "";
+        this.printLine("Compaction: " + String(compaction.state) + tokens);
+      }
+    }
   }
 
   private printLine(text: string): void {

@@ -5,6 +5,7 @@
             tool_registry/1,
             tool_names/1,
             tool_capabilities/1,
+            register_into_registry/1,
             proxy_handler/6
           ]).
 
@@ -28,6 +29,7 @@ durable effect store those effectful tools require.
 :- dynamic bridge_endpoint/2.
 :- dynamic bridge_names/1.
 :- dynamic bridge_limit/2.
+:- dynamic bridge_schema/2.
 
 /* -------------------------------------------------------------------------
  * Runtime lifecycle
@@ -52,6 +54,7 @@ destroy_registry :-
     retractall(bridge_names(_)),
     retractall(bridge_endpoint(_, _)),
     retractall(bridge_limit(_, _)),
+    retractall(bridge_schema(_, _)),
     (   retract(bridge_registry(Registry))
     ->  catch(rlm_tool:tool_registry_destroy(Registry), _, true)
     ;   true
@@ -128,6 +131,7 @@ register_bridge_tools([ToolDict|Rest], URL, Token, Registry, [Name|Names]) :-
                            Outcome),
     (   Outcome = ok(_)
     ->  assertz(bridge_limit(Name, TimeLimit)),
+        assertz(bridge_schema(Name, Schema)),
         register_bridge_tools(Rest, URL, Token, Registry, Names)
     ;   Outcome = error(Error),
         throw(error(tool_registration_failed(Name, Error), _))
@@ -218,6 +222,35 @@ tool_capabilities(Capabilities) :-
     maplist(tool_capability, Names, Capabilities).
 
 tool_capability(Name, tool(Name)).
+
+%% Register the configured proxy tools into a caller-owned registry (e.g. a
+%% session registry that already carries project_read). Idempotent per name.
+register_into_registry(Registry) :-
+    (   bridge_registry(_), bridge_endpoint(URL, Token)
+    ->  findall(Name, bridge_schema(Name, _), Names),
+        register_bridge_schemas(Names, URL, Token, Registry)
+    ;   true
+    ).
+
+register_bridge_schemas([], _, _, _).
+register_bridge_schemas([Name|Rest], URL, Token, Registry) :-
+    (   rlm_tool:tool_discover(Registry, Schemas),
+        member(Schema0, Schemas),
+        Schema0.name == Name
+    ->  true
+    ;   bridge_schema(Name, Schema),
+        bridge_limit(Name, TimeLimit),
+        rlm_tool:tool_register(Registry, Schema,
+                               tool_handler(rlm_tool:identity_preflight,
+                                            agentprolog_tools:proxy_handler(URL, Token, Name, TimeLimit)),
+                               Outcome),
+        (   Outcome = ok(_)
+        ->  true
+        ;   Outcome = error(Error),
+            throw(error(tool_registration_failed(Name, Error), _))
+        )
+    ),
+    register_bridge_schemas(Rest, URL, Token, Registry).
 
 /* -------------------------------------------------------------------------
  * Proxy invocation

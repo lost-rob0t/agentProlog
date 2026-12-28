@@ -7,7 +7,7 @@
     flake-utils.url = "github:numtide/flake-utils";
     # Current reviewed Prolog-RLM head. Every sidecar and check consumes the
     # public `prolog_rlm` pack built by that flake; bump this pin together
-    # with the downstream streaming integration.
+    # with the downstream streaming integration and verification evidence.
     prolog-rlm = {
       url = "git+https://git.starintel.actor/nsaspy/prolog-rlm?rev=39f21e6f8f841fbcb6f4ee2c4b4cc557cbe12ac3";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -26,7 +26,7 @@
         # Persistent Prolog sidecar consumed by the DSH plugin as
         # config.command. The wrapper pins both the SWI-Prolog build and the
         # prolog-rlm pack closure, so no host swipl installation is used.
-        # prolog-rlm's skills/core tree ships inside the pack because
+        # The upstream pack includes its skills/core tree because
         # rlm_skill's default catalog resolves relative to its own source
         # location; without it the runtime's operating skills are absent.
         sidecar = pkgs.stdenvNoCC.mkDerivation {
@@ -86,7 +86,7 @@
             export HOME="$TMPDIR/home"
             mkdir -p "$HOME"
             cd "$TMPDIR"
-            SWIPL_PACK_PATH="${prologRlmPack}" swipl -q -g "use_module(library(rlm)),rlm:rlm_ready,halt"
+            SWIPL_PACK_PATH="${prologRlmPack}" swipl -q -g "use_module(library(rlm)),rlm:rlm_ready,rlm_skill:skill_default_catalog(ok(C)),rlm_skill:skill_catalog_skills(C,[_|_]),halt"
             touch "$out"
           '';
 
