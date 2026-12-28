@@ -23,7 +23,9 @@
            gui_skill_source/2,
            gui_skill_cache_rule/1,
            gui_context_ledger_field/2,
-           gui_host_mount_requirement/1]).
+           gui_host_mount_requirement/1,
+           mode_grants_context_operations/1,
+           mode_has_rlm_capability/2]).
 
 :- use_module('sidecar_modes.pl').
 :- use_module('tool-runtime-contract.pl').

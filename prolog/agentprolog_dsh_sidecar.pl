@@ -424,19 +424,24 @@ skill_names_option(_, _, []).
 skill_name_string(Name, Name) :- string(Name), Name \== "", !.
 skill_name_string(Name, _) :- throw(error(invalid_skill_name(Name), _)).
 
+context_capabilities([context(peek), context(slice), context(search)]).
+
 mode_options("direct", ProviderName, Base, Options) :- !,
     tool_capability_options(ToolCaps),
-    Capabilities = [model(ProviderName)|ToolCaps],
+    context_capabilities(ContextCaps),
+    append([[model(ProviderName)], ContextCaps, ToolCaps], Capabilities),
     append(Base,
            [capabilities(Capabilities),
             child_capabilities(Capabilities),
             budget(_{max_recursion_depth:0})],
            Options).
 mode_options("symbolic", ProviderName, Base, Options) :- !,
-    % Root supervisor may select typed plans and call registered tools as plan
-    % steps; child plans are model-only, so recursion stays at depth 1.
+    % Root supervisor may select typed plans, call registered tools as plan
+    % steps, and read the managed conversation context; child plans are
+    % model-only, so recursion stays at depth 1.
     tool_capability_options(ToolCaps),
-    Capabilities = [rlm, model(ProviderName)|ToolCaps],
+    context_capabilities(ContextCaps),
+    append([[rlm, model(ProviderName)], ContextCaps, ToolCaps], Capabilities),
     append(Base,
            [capabilities(Capabilities),
             child_capabilities([model(ProviderName)])],
@@ -445,7 +450,8 @@ mode_options("symbolic-recursive", ProviderName, Base, Options) :- !,
     % Child plans may select symbolic work themselves; the depth ceiling
     % below (and prolog-rlm's own budget validation) bounds the recursion.
     tool_capability_options(ToolCaps),
-    Capabilities = [rlm, model(ProviderName)|ToolCaps],
+    context_capabilities(ContextCaps),
+    append([[rlm, model(ProviderName)], ContextCaps, ToolCaps], Capabilities),
     ChildCapabilities = [rlm,
                          model(ProviderName),
                          context(peek),

@@ -131,6 +131,23 @@ test(recursive_mode_retains_provider_session_and_cancellation) :-
     memberchk(budget(Budget), Options),
     Budget.max_recursion_depth =:= 2.
 
+test(all_modes_grant_managed_conversation_context_operations) :-
+    forall(member(Mode, ["direct", "symbolic", "symbolic-recursive"]),
+           ( Base = [provider(provider_sentinel),
+                     provider_name(openrouter),
+                     cancel_token(token_sentinel),
+                     session_id(session_sentinel)],
+             agentprolog_dsh_sidecar:mode_options(Mode, openrouter, Base, Options),
+             memberchk(capabilities(Capabilities), Options),
+             assertion(memberchk(context(peek), Capabilities)),
+             assertion(memberchk(context(slice), Capabilities)),
+             assertion(memberchk(context(search), Capabilities)),
+             assertion(memberchk(model(openrouter), Capabilities)),
+             (   Mode == "direct"
+             ->  assertion(\+ memberchk(rlm, Capabilities))
+             ;   assertion(memberchk(rlm, Capabilities))
+             ) )).
+
 test(nanogpt_provider_uses_canonical_nanogpt_family_with_env_credential) :-
     setup_call_cleanup(setenv('NANOGPT_API_KEY', 'test-key'),
         (   agentprolog_dsh_sidecar:turn_provider(
