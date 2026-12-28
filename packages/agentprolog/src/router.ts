@@ -1,3 +1,4 @@
+import type { ContextTelemetry } from "./context.js";
 import { ProtocolError } from "./errors.js";
 import { DEFAULT_MODE, parseMode, type AgentPrologMode } from "./modes.js";
 import type { TokenUsage } from "@deepseek-ai/dsh-llm";
@@ -12,6 +13,7 @@ export interface TurnOutcome {
   readonly provider: string;
   readonly model: string | null;
   readonly usage?: TokenUsage;
+  readonly context?: ContextTelemetry;
   readonly meta?: Record<string, unknown>;
   readonly mode: AgentPrologMode;
 }

@@ -66,6 +66,39 @@ Each session registers the pinned runtime's bounded `project_read` tool against 
 
 Skills are prolog-rlm's confined `SKILL.md` packages, loaded into the runtime catalog and offered to every turn as prompt units — they never gain execution authority. The TUI loads `AGENTPROLOG_SKILLS` roots (colon-separated, `external`) plus `./skills` (project) at startup; the DSH plugin takes them via config `skills.roots`. `/skills` lists what is loaded.
 
+## Web GUI: budgets, context meter, and skills
+
+The plugin ships a browser half (`packages/agentprolog/client.js`, declared via
+`dsh.client` and `exports["./client"]`) that DSH composes through the normal
+plugin roster. Mount the plugin by package name so the client-modules scanner
+can resolve its package metadata; no DSH core files are patched.
+
+- **Budgets** — the Host registers the `agentprolog` settings namespace with
+  optional `maxRecursionDepth`, `maxIterations`, `maxModelCalls`,
+  `maxToolCalls`, `maxTotalTokens`, and `timeLimit` fields. The AgentProlog
+  settings section edits them live; saved values are forwarded on every turn
+  payload. Clearing a field re-inherits the composition defaults.
+- **Context meter** — the sidecar returns the canonical Prolog-RLM context
+  ledger on every turn (`context` in the turn response and `session.inspect`).
+  The plugin logs `request/context` capacity into the DSH session log so the
+  built-in context meter renders occupancy, and adds a Prolog-RLM composer dock
+  plus settings-section meters with token/limit/pressure readings. Session
+  header mode buttons switch `/direct`, `/symbolic`, and `/symbolic-recursive`
+  through the existing commands.
+- **Provider cache hits** — normalized provider usage preserves prompt cache
+  reads/writes for every pinned Prolog-RLM provider family (OpenRouter,
+  NanoGPT, generic OpenAI-compatible, Z.AI Coding/Responses/Anthropic). The
+  plugin accumulates per-provider turns, cache hits, cache writes, hit rate,
+  uncached input, and output across sessions in `/agentprolog/state`, and the
+  settings section renders a per-provider cache table plus per-session cache
+  readings in the context meters and composer dock.
+- **Skills** — the settings section lists the loaded catalog and loads skills
+  from a local directory, a git repository URL (shallow clone into
+  `~/.local/state/agentprolog/skills`), or a raw `SKILL.md` URL. Every source is
+  admitted through the sidecar's confined `rlm_skill` boundary. The plugin-owned
+  `/agentprolog` route is loopback-only because skill sources touch the
+  filesystem and network.
+
 ## Reasoning modes
 
 One session-scoped router resolves exactly one backend per turn. Mode transitions are canonical state changes performed by real DSH commands — the model never interprets them.
@@ -122,7 +155,7 @@ The sidecar binary is flake-provided (`nix build .#agentprolog-sidecar`); the de
 
 ```sh
 dsh plugin --profile agentprolog add <path-or-package-of-packages/agentprolog>
-export AGENTPROLOG_DSH_PLUGIN=<plugin package path>
+export AGENTPROLOG_DSH_PLUGIN=@agentprolog/dsh   # package installed into the DSH profile
 export AGENTPROLOG_SIDECAR=$(nix build .#agentprolog-sidecar --print-out-paths)/bin/agentprolog-sidecar
 dsh --profile agentprolog --patch profiles/agentprolog.patch.yml
 ```
@@ -144,10 +177,31 @@ A live model turn additionally needs an OpenRouter-compatible key in the environ
 
 `ModeRouter` is owned by the plugin instance (one per composed profile) and keys mode state by DSH session id. Concurrent sessions cannot observe or leak each other's modes; disposing an agent forgets its state. There is no process-global singleton. Mode changes and turn settlements are emitted as `agentprolog/mode/change` and `agentprolog/turn/settled` events plus structured log lines (`mode`, `session`, `backend`, `duration`, `cancelled`) — never prompts or secrets.
 
+## Model text events
+
+The sidecar uses Prolog-RLM's trusted `text_delta_handler` for every model call. It emits ordered `message_started`, `text_delta`, and `message_completed` NDJSON events between `turn_started` and `turn_finished`. Each event has a `run_id`, monotonic `sequence`, and `data.message_id`; model events also carry `operation`, `depth`, and `call_seq` so callers can distinguish planner text from other model calls. A cancelled or failed stream may end after a partial delta without `message_completed`; the final turn response remains authoritative. The DSH plugin forwards these events on `agentprolog/runtime/event` for observers.
+
+The TUI and DSH assistant message display the validated final answer once. Planner deltas can contain protocol JSON, including in direct mode, so they are not rendered as assistant text. Incremental answer display needs an upstream projection that identifies user-facing answer text separately from planner and child model output.
+
+## Media generation tools
+
+Providers are declared in plugin config under `media.providers`. Each route selects a built-in adapter with `type` (defaulting to the route key), auto-discovers its image/audio/video catalog at startup, and exposes the generic `media_list_models`, `generate_image`, `generate_video`, and `generate_audio` tools to both DSH and the Prolog sidecar:
+
+```yaml
+media:
+  providers:
+    nanogpt:
+      type: nanogpt
+      apiKeyEnv: NANOGPT_API_KEY
+  outputDir: generated/media
+```
+
+NanoGPT discovery calls the public catalog endpoints (no key required); generation resolves the key from `apiKeyEnv` and writes workspace-confined files under `outputDir`. Set `discover: false` and provide `models` to pin a catalog manually. Generated tools are registered in DSH and forwarded to the sidecar over a token-authenticated loopback bridge; `tools.configure` installs them into the sidecar's `rlm_tool` registry with `read` (listing) or `network_write` (generation) effects. `media_list_models` can refresh discovery on demand.
+
 ## Known limitations
 
-- Session resume, steer/inject, and maintenance operations are not implemented yet and fail closed.
-- The canonical sidecar runtime currently speaks to an OpenRouter-compatible provider (`defaults.model` selects the model); DSH-side provider selection applies to DSH surfaces.
+- Steer/inject and maintenance operations are not implemented yet and fail closed. Persisted sessions resume through DSH session persistence (`sessionPersistence.prepare`) and continue serving turns.
+- The canonical sidecar runtime speaks to an OpenAI-compatible provider (OpenRouter or NanoGPT; `defaults.provider` / `defaults.model` select it); DSH-side provider selection applies to DSH surfaces.
 - DSH compatibility is pinned fail-closed to `0.1.2-rc.1` / `a66e4702047846cdaa10c66c9d3df3951f5ea70d`. DeepSeek Harness `0.1.1-rc.2` and earlier are rejected because of CVE-2026-82533. Exact package pins are part of the security boundary; see [docs/security.md](docs/security.md).
 - The terminal TUI lives under `packages/tui`; desktop/Android Workbench surfaces remain separate work.
 

@@ -118,6 +118,145 @@ describe("mode adapters", () => {
       runtimeMeta: { compaction: { state: "published", usage: { total_tokens: 127 } } } });
   });
 
+  it("normalizes provider usage into DSH TokenUsage shape", async () => {
+    const harness = makeHarness();
+    const pending = executeTurnViaBridge(harness.bridge, { sessionId: "s1", text: "hi", mode: "direct", options: {} });
+    harness.respond({
+      payload: {
+        text: "ok",
+        provider: "openai_compatible",
+        model: "openai/gpt-4o-mini",
+        usage: {
+          prompt_tokens: 2133,
+          completion_tokens: 10,
+          total_tokens: 2143,
+          prompt_tokens_details: { cached_tokens: 100 },
+          completion_tokens_details: { reasoning_tokens: 2 },
+        },
+      },
+    });
+    const outcome = await pending;
+    expect(outcome.usage).toEqual({
+      inputTokens: 2033,
+      outputTokens: 10,
+      cacheReadTokens: 100,
+      reasoningTokens: 2,
+    });
+  });
+
+  it("normalizes canonical sidecar cache usage and subtracts cache writes from uncached input", async () => {
+    const harness = makeHarness();
+    const pending = executeTurnViaBridge(harness.bridge, { sessionId: "s1", text: "hi", mode: "direct", options: {} });
+    harness.respond({
+      payload: {
+        text: "ok",
+        provider: "nanogpt",
+        model: "meta/muse-ember-1.1",
+        usage: {
+          prompt_tokens: 1000,
+          completion_tokens: 20,
+          total_tokens: 1020,
+          cache_read_tokens: 640,
+          cache_write_tokens: 32,
+        },
+      },
+    });
+    const outcome = await pending;
+    expect(outcome.usage).toEqual({
+      inputTokens: 328,
+      outputTokens: 20,
+      cacheReadTokens: 640,
+      cacheWriteTokens: 32,
+    });
+  });
+
+  it("normalizes Anthropic and Responses cache aliases", async () => {
+    const harness = makeHarness();
+    const pending = executeTurnViaBridge(harness.bridge, { sessionId: "s1", text: "hi", mode: "direct", options: {} });
+    harness.respond({
+      payload: {
+        text: "ok",
+        provider: "zai_claude",
+        model: "glm-5.3",
+        usage: {
+          prompt_tokens: 850,
+          completion_tokens: 20,
+          total_tokens: 870,
+          cache_read_input_tokens: 700,
+          cache_creation_input_tokens: 50,
+        },
+      },
+    });
+    const outcome = await pending;
+    expect(outcome.usage).toEqual({
+      inputTokens: 100,
+      outputTokens: 20,
+      cacheReadTokens: 700,
+      cacheWriteTokens: 50,
+    });
+  });
+
+  it("parses canonical context ledger telemetry from the turn response", async () => {
+    const harness = makeHarness();
+    const pending = executeTurnViaBridge(harness.bridge, {
+      sessionId: "s1",
+      text: "hi",
+      mode: "direct",
+      options: {},
+    });
+    harness.respond({
+      payload: {
+        text: "ok",
+        provider: "nanogpt",
+        model: "meta/muse-ember-1.1",
+        context: {
+          tokens: 4096,
+          limit: 131072,
+          remaining: 126976,
+          percent: 3,
+          operator_limit: 131072,
+          provider_limit: 131072,
+          visible_fixed_tokens: 1200,
+          host_only_metadata_tokens: 0,
+          selected_context_tokens: 2896,
+          reserve_output_tokens: 16384,
+          safety_margin_tokens: 4096,
+          pressure: false,
+          omitted_units: 0,
+        },
+      },
+    });
+    const outcome = await pending;
+    expect(outcome.context).toEqual({
+      tokens: 4096,
+      limit: 131072,
+      percent: 3,
+      remaining: 126976,
+      operatorLimit: 131072,
+      providerLimit: 131072,
+      visibleFixedTokens: 1200,
+      hostOnlyMetadataTokens: 0,
+      selectedContextTokens: 2896,
+      reserveOutputTokens: 16384,
+      safetyMarginTokens: 4096,
+      pressure: false,
+      omittedUnits: 0,
+    });
+  });
+
+  it("omits malformed context telemetry instead of fabricating occupancy", async () => {
+    const harness = makeHarness();
+    const pending = executeTurnViaBridge(harness.bridge, {
+      sessionId: "s1",
+      text: "hi",
+      mode: "direct",
+      options: {},
+    });
+    harness.respond({ payload: { text: "ok", context: { tokens: 10 } } });
+    const outcome = await pending;
+    expect(outcome.context).toBeUndefined();
+  });
+
   it("fails closed when the runtime returns no assistant text", async () => {
     const harness = makeHarness();
     const pending = executeTurnViaBridge(harness.bridge, { sessionId: "s1", text: "hi", mode: "direct", options: {} });

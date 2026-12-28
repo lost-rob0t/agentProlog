@@ -1,3 +1,4 @@
+import { parseContextTelemetry } from "./context.js";
 import { ProtocolError } from "./errors.js";
 import type { AgentPrologMode } from "./modes.js";
 import type { Bridge } from "./bridge.js";
@@ -10,6 +11,14 @@ export interface AdapterOptions {
   readonly model?: string | null;
   /** Explicit recursion ceiling for symbolic-recursive turns (>= 1). */
   readonly maxRecursionDepth?: number;
+  /** Explicit Prolog-RLM budget ceilings forwarded to the sidecar. */
+  readonly maxIterations?: number;
+  readonly maxModelCalls?: number;
+  readonly maxToolCalls?: number;
+  readonly maxTotalTokens?: number;
+  /** Whole-turn wall-clock ceiling in seconds. */
+  readonly timeLimit?: number;
+  /** Snake-case budget aliases accepted from direct/TUI callers. */
   readonly max_total_tokens?: number;
   readonly max_model_calls?: number;
   readonly max_tool_calls?: number;
@@ -63,6 +72,26 @@ export async function executeTurnViaBridge(
     }
     if (depth !== undefined) payload.max_recursion_depth = depth;
   }
+  for (const [option, field] of [
+    ["maxIterations", "max_iterations"],
+    ["maxModelCalls", "max_model_calls"],
+    ["maxToolCalls", "max_tool_calls"],
+    ["maxTotalTokens", "max_total_tokens"],
+  ] as const) {
+    const value = execution.options[option];
+    if (value === undefined) continue;
+    if (!Number.isSafeInteger(value) || value < 1) {
+      throw new ProtocolError("invalid_budget", `${option} must be a positive integer`);
+    }
+    payload[field] = value;
+  }
+  if (execution.options.timeLimit !== undefined) {
+    const value = execution.options.timeLimit;
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+      throw new ProtocolError("invalid_budget", "timeLimit must be a positive number of seconds");
+    }
+    payload.time_limit = value;
+  }
 
   let response: ResponseFrame;
   try {
@@ -78,6 +107,58 @@ export async function executeTurnViaBridge(
     throw new TurnExecutionError(error instanceof ProtocolError ? error : new ProtocolError("turn_failed", String(error)));
   }
   return outcomeFromResponse(response, execution.mode);
+}
+
+/** Finite, non-negative integer token count from a provider usage field. */
+function tokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : undefined;
+}
+
+/**
+ * Normalize the sidecar's provider usage into DSH's TokenUsage shape.
+ *
+ * Prolog-RLM forwards OpenAI-style `prompt_tokens`/`completion_tokens`, while
+ * DSH expects `inputTokens` (uncached input) / `outputTokens`. Passing the
+ * provider keys through made the session token-meter projection fail
+ * validation, which in turn broke `session.history` and left the Web UI with
+ * an unreadable transcript.
+ */
+function detailTokenCount(details: unknown, key: string): number | undefined {
+  return isRecord(details) ? tokenCount(details[key]) : undefined;
+}
+
+function normalizeUsage(value: unknown): TokenUsage | undefined {
+  if (!isRecord(value)) return undefined;
+  const promptTotal = tokenCount(value.prompt_tokens) ?? tokenCount(value.input_tokens);
+  const completion = tokenCount(value.completion_tokens) ?? tokenCount(value.output_tokens);
+  if (promptTotal === undefined && completion === undefined) return undefined;
+
+  const completionDetails = isRecord(value.completion_tokens_details) ? value.completion_tokens_details : undefined;
+  const cacheRead = tokenCount(value.cacheReadTokens) ??
+    tokenCount(value.cache_read_tokens) ??
+    tokenCount(value.prompt_cache_hit_tokens) ??
+    tokenCount(value.cache_read_input_tokens) ??
+    detailTokenCount(value.prompt_tokens_details, "cached_tokens") ??
+    detailTokenCount(value.input_tokens_details, "cached_tokens");
+  const cacheWrite = tokenCount(value.cacheWriteTokens) ??
+    tokenCount(value.cache_write_tokens) ??
+    tokenCount(value.cache_creation_input_tokens) ??
+    detailTokenCount(value.prompt_tokens_details, "cache_creation_tokens") ??
+    detailTokenCount(value.prompt_tokens_details, "cache_write_tokens") ??
+    detailTokenCount(value.input_tokens_details, "cache_creation_tokens") ??
+    detailTokenCount(value.input_tokens_details, "cache_write_tokens");
+  const reasoning = tokenCount(value.reasoningTokens) ??
+    (completionDetails === undefined ? undefined : tokenCount(completionDetails.reasoning_tokens));
+  const directInput = tokenCount(value.inputTokens);
+  const inputTokens = directInput ?? Math.max(0, (promptTotal ?? 0) - (cacheRead ?? 0) - (cacheWrite ?? 0));
+
+  return {
+    inputTokens,
+    outputTokens: completion ?? 0,
+    ...(cacheRead === undefined ? {} : { cacheReadTokens: cacheRead }),
+    ...(cacheWrite === undefined ? {} : { cacheWriteTokens: cacheWrite }),
+    ...(reasoning === undefined ? {} : { reasoningTokens: reasoning }),
+  };
 }
 
 function outcomeFromResponse(response: ResponseFrame, mode: AgentPrologMode): TurnOutcome {
@@ -96,9 +177,10 @@ function outcomeFromResponse(response: ResponseFrame, mode: AgentPrologMode): Tu
   }
   const provider = typeof payload.provider === "string" ? payload.provider : "unknown";
   const model = typeof payload.model === "string" ? payload.model : null;
-  const usage = isRecord(payload.usage) ? (payload.usage as unknown as TokenUsage) : undefined;
+  const usage = normalizeUsage(payload.usage);
   const meta = isRecord(payload.meta) ? payload.meta : undefined;
-  return { text, provider, model, usage, mode, meta };
+  const context = parseContextTelemetry(payload.context);
+  return { text, provider, model, usage, ...(context === undefined ? {} : { context }), mode, meta };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

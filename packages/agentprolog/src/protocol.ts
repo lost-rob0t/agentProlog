@@ -20,6 +20,7 @@ const BASE_OPERATIONS: ReadonlySet<string> = new Set([
   "skill.load",
   "skill.list",
   "skill.reset",
+  "tools.configure",
   "tool.list",
 ]);
 
