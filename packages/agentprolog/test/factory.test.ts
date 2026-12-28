@@ -16,8 +16,8 @@ interface Harness {
   readonly router: ModeRouter;
   readonly sent: RequestFrame[];
   readonly sessions: Map<string, FakeSession>;
-  respondTo: (requestId: string, overrides: Partial<{ status: string; text: string; error: { code: string; message: string } }>) => void;
-  respondLast: (overrides: Partial<{ status: string; text: string; error: { code: string; message: string } }>) => void;
+  respondTo: (requestId: string, overrides: Partial<{ status: string; text: string; error: { code: string; message: string }; payload: Record<string, unknown> }>) => void;
+  respondLast: (overrides: Partial<{ status: string; text: string; error: { code: string; message: string }; payload: Record<string, unknown> }>) => void;
 }
 
 function makeHarness(): Harness {
@@ -46,7 +46,7 @@ function makeHarness(): Harness {
       request_id: requestId,
       session_id: sent.find(frame => frame.request_id === requestId)?.session_id ?? "s1",
       status: (overrides.status ?? "ok") as never,
-      payload: { text: overrides.text ?? "symbolic reply" },
+      payload: overrides.payload ?? { text: overrides.text ?? "symbolic reply" },
       ...(overrides.error === undefined ? {} : { error: overrides.error }),
     } as never);
   };
@@ -142,6 +142,33 @@ describe("PrologAgentFactory (mode-aware, headless)", () => {
     ]);
     const turnEnd = session.events.at(-1)?.data as { reason: { kind: string } };
     expect(turnEnd.reason.kind).toBe("completed");
+  });
+
+  it("logs request/context capacity for the DSH context meter and records context telemetry", async () => {
+    const harness = makeHarness();
+    const { agent } = await harness.factory.createAgent(harness.ctx as never, { sessionId: "s1" });
+    agent.followup(userMessage("meter this"));
+
+    const turnRequest = harness.sent.find(frame => frame.operation === "session.turn")!;
+    harness.respondTo(turnRequest.request_id, {
+      payload: {
+        text: "metered answer",
+        provider: "nanogpt",
+        model: "meta/muse-ember-1.1",
+        usage: { inputTokens: 900, outputTokens: 50 },
+        context: { tokens: 4096, limit: 131072, percent: 3, remaining: 126976 },
+      },
+    });
+    await agent.whenIdle();
+
+    const session = harness.sessions.get("s1")!;
+    const contextEvent = session.events.find(event => event.type === "request/context");
+    expect(contextEvent?.data).toEqual({
+      provider: "nanogpt",
+      model: "meta/muse-ember-1.1",
+      contextWindow: 131072,
+    });
+    expect(eventTypes(session).indexOf("request/context")).toBeLessThan(eventTypes(session).indexOf("assistant/message"));
   });
 
   it("the router's session mode selects the backend in the canonical payload", async () => {

@@ -220,6 +220,34 @@ test(proxy_tool_invokes_host_bridge_through_effect_store_and_authority) :-
         ( setenv('AGENTPROLOG_EFFECT_STORE', ''),
           catch(agentprolog_tools:runtime_close, _, true) )).
 
+test(turn_context_payload_projects_canonical_ledger) :-
+    Turn = _{context:_{context_pressure:false,
+                        omitted_units:2,
+                        ledger:_{limit:1000,
+                                  total_tokens:250,
+                                  remaining_tokens:750,
+                                  operator_limit:1000,
+                                  provider_limit:2000,
+                                  visible_fixed_tokens:100,
+                                  host_only_metadata_tokens:0,
+                                  selected_context_tokens:150,
+                                  reserve_output_tokens:50,
+                                  safety_margin_tokens:50}}},
+    agentprolog_dsh_sidecar:turn_context_payload(Turn, Payload),
+    assertion(Payload.tokens =:= 250),
+    assertion(Payload.limit =:= 1000),
+    assertion(Payload.percent =:= 25),
+    assertion(Payload.remaining =:= 750),
+    assertion(Payload.operator_limit =:= 1000),
+    assertion(Payload.provider_limit =:= 2000),
+    assertion(Payload.visible_fixed_tokens =:= 100),
+    assertion(Payload.selected_context_tokens =:= 150),
+    assertion(Payload.pressure == false),
+    assertion(Payload.omitted_units =:= 2).
+
+test(turn_context_payload_absent_without_ledger) :-
+    \+ agentprolog_dsh_sidecar:turn_context_payload(_{}, _).
+
 test(missing_bridge_credential_is_rejected_before_handler) :-
     tmp_file(agentprolog_bridge_approval_effect, EffectFile),
     bridge_tool_specs(Tools),

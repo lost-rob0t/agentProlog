@@ -59,6 +59,12 @@ function fakeTransportFactory() {
       if (frame.operation === "skill.load") {
         return { payload: { loaded: 1, skills: [{ name: "demo-skill", description: "a demo" }] } };
       }
+      if (frame.operation === "skill.list") {
+        return { payload: { skills: [{ name: "rlm-operate", description: "core skill" }] } };
+      }
+      if (frame.operation === "skill.reset") {
+        return { payload: { skills: [{ name: "rlm-operate", description: "core skill" }] } };
+      }
       throw new Error(`not wired: ${frame.operation}`);
     }
     override async start(): Promise<unknown> {
@@ -280,6 +286,75 @@ describe("agentProlog DSH plugin", () => {
     expect(deps.controls.instances[0]?.stopped).toEqual(["Cordis plugin unload"]);
     await new Promise(resolve => setTimeout(resolve, 25));
     await expect(fetch(payload.bridge.url, { method: "POST" })).rejects.toThrow();
+  });
+
+  it("registers the agentprolog settings namespace and applies live budget overrides", async () => {
+    const ctx = makeFakeContext({ withSettings: true });
+    const { Transport } = fakeTransportFactory();
+    await apply(ctx as unknown as never, config({
+      defaults: { maxIterations: 2, maxTotalTokens: 1000, timeLimit: 30 },
+    }), { Transport });
+    const service = ctx.services.get("agentprolog") as AgentPrologService;
+    expect(ctx.settings?.registrations.has("agentprolog")).toBe(true);
+    expect(service.state()).toMatchObject({
+      budgets: { maxIterations: 2, maxTotalTokens: 1000, timeLimit: 30 },
+    });
+
+    ctx.settings!.update("agentprolog", { maxIterations: 7, maxTotalTokens: 4096 });
+    expect(service.state()).toMatchObject({
+      budgets: { maxIterations: 7, maxTotalTokens: 4096, timeLimit: 30 },
+    });
+  });
+
+  it("registers the loopback GUI route with runtime state and skill management", async () => {
+    const ctx = makeFakeContext({ withSettings: true, withWebServer: true });
+    const { Transport } = fakeTransportFactory();
+    await apply(ctx as unknown as never, config({ defaults: { maxIterations: 2 } }), { Transport });
+    const route = ctx.webServer!.routes.find(entry => entry.path === "/agentprolog");
+    expect(route).toBeDefined();
+
+    const { createServer } = await import("node:http");
+    const server = createServer((req, res) => void (route!.handler as (r: unknown, s: unknown) => void)(req, res));
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", () => resolve()));
+    try {
+      const address = server.address() as { port: number };
+      const base = `http://127.0.0.1:${address.port}`;
+      const stateResponse = await fetch(`${base}/agentprolog/state`);
+      expect(stateResponse.status).toBe(200);
+      const stateBody = await stateResponse.json() as {
+        ok: boolean;
+        state: { runtime: { runtime: string }; budgets: { maxIterations: number }; skills: Array<{ name: string }> };
+      };
+      expect(stateBody.ok).toBe(true);
+      expect(stateBody.state.runtime.runtime).toBe("prolog-rlm");
+      expect(stateBody.state.budgets.maxIterations).toBe(2);
+      expect(stateBody.state.skills.map(skill => skill.name)).toContain("rlm-operate");
+
+      const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
+      const { tmpdir } = await import("node:os");
+      const { join } = await import("node:path");
+      const root = await mkdtemp(join(tmpdir(), "agentprolog-plugin-skills-"));
+      try {
+        await mkdir(join(root, "demo"), { recursive: true });
+        await writeFile(join(root, "demo", "SKILL.md"), "---\nname: demo-skill\ndescription: demo\n---\n# Demo\n", "utf8");
+        const loadResponse = await fetch(`${base}/agentprolog/skills/load-dir`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ path: root }),
+        });
+        expect(loadResponse.status).toBe(200);
+        const loadBody = await loadResponse.json() as { ok: boolean; state: { roots: Array<{ path: string }>; skills: Array<{ name: string }> } };
+        expect(loadBody.ok).toBe(true);
+        expect(loadBody.state.roots).toEqual([{ source: "external", path: root }]);
+        expect(loadBody.state.skills.map(skill => skill.name)).toContain("demo-skill");
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+    for (const cleanup of ctx.effects) cleanup();
+    expect(ctx.webServer!.routes.find(entry => entry.path === "/agentprolog")).toBeUndefined();
   });
 
   it("rejects an invalid configured default mode", async () => {

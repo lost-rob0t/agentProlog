@@ -36,7 +36,13 @@ The TUI and the DSH plugin are two frontends over one canonical runtime: both dr
 | `src/sidecar.ts` | Process lifecycle for the persistent Prolog sidecar; fail-closed on exit, malformed output, and protocol mismatch. |
 | `src/skills.ts` (plugin) | Skill roots → the runtime's confined `rlm_skill` catalog (`skill.load`/`skill.list`/`skill.reset` ops); offered to every turn via the completion `skill_catalog` option. |
 | `src/agent-factory.ts` | DSH `Agent`/`AgentFactory` backed by the sidecar; one DSH user turn maps to one canonical Prolog-RLM trajectory. |
-| `src/plugin.ts` | Cordis `apply()`: compatibility pin check, sidecar startup, factory registration, command registration, service provisioning, cleanup. |
+| `src/plugin.ts` | Cordis `apply()`: compatibility pin check, sidecar startup, factory registration, command registration, settings namespace, plugin GUI route, service provisioning, cleanup. |
+| `src/budgets.ts` | Durable `agentprolog` budget settings schema and live per-turn option mapping. |
+| `src/context.ts` | Parses canonical Prolog-RLM context ledger telemetry for the GUI meters. |
+| `src/runtime-state.ts` | Per-session mode/usage/context projection served to the browser plugin. |
+| `src/skills-manager.ts` | Directory, git-clone, and raw-URL skill source admission through the sidecar skill boundary. |
+| `src/gui.ts` | Loopback-only plugin route (`/agentprolog`) for state and skill actions. |
+| `client.js` | Browser half (`dsh.client`): settings section, composer context meter, session mode controls. |
 | `src/protocol.ts` | NDJSON frame vocabulary and validation shared with the sidecar. |
 
 ## Turn flow

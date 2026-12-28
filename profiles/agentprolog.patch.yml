@@ -4,15 +4,18 @@
 # NOTE on !!js: the cordis plugin loader interpolates !!js in entry CONFIG
 # values, but never in the entry `name` field (it is import()ed as a literal),
 # so the agentprolog-agent-factory `name` below only works when the launcher
-# substitutes a literal file:// path or package name for
-# AGENTPROLOG_DSH_PLUGIN before handing this file to --patch (the
-# /tmp/opencode/agentprolog.patch.tmpl flow does exactly that).
+# substitutes a literal package name for AGENTPROLOG_DSH_PLUGIN before handing
+# this file to --patch. Mount the package by name (e.g. `@agentprolog/dsh`,
+# installed into the profile's node_modules) for the Web GUI: DSH discovers a
+# plugin's browser half (`dsh.client` + exports["./client"]) by resolving the
+# entry package name's package.json. A bare file:// path still works headless
+# but serves no client bundle.
 #
 # The core integration changes exactly one upstream semantic owner:
 # AgentFactory. The stock agent-loop row is disabled so exactly one factory is
 # authoritative, and this plugin is mounted with the Nix-pinned sidecar and
 # compatibility pins. The command is provided by this repository's flake:
-#   AGENTPROLOG_DSH_PLUGIN=<path or package name of packages/agentprolog>
+#   AGENTPROLOG_DSH_PLUGIN=@agentprolog/dsh (or an installed package name)
 #   AGENTPROLOG_SIDECAR=$(nix build .#agentprolog-sidecar --print-out-paths)/bin/agentprolog-sidecar
 
 - id: agent-loop

@@ -37,6 +37,7 @@ cancellation, and malformed frames fail closed; nothing silently restarts.
 :- dynamic sidecar_cancelled/2.
 :- dynamic sidecar_event_seq/3.
 :- dynamic sidecar_skill_catalog/1.
+:- dynamic sidecar_context/2.
 
 :- initialization(main, main).
 
@@ -75,7 +76,8 @@ close_runtime :-
     retractall(sidecar_turn(_, _, _)),
     retractall(sidecar_cancelled(_, _)),
     retractall(sidecar_event_seq(_, _, _)),
-    retractall(sidecar_skill_catalog(_)).
+    retractall(sidecar_skill_catalog(_)),
+    retractall(sidecar_context(_, _)).
 
 request_loop :-
     read_line_to_string(user_input, Line),
@@ -149,6 +151,7 @@ session_start(Frame) :-
         (   Outcome = ok(Conversation)
         ->  assertz(sidecar_session(SessionId, Conversation)),
             assertz(sidecar_mode(SessionId, "direct")),
+            retractall(sidecar_context(SessionId, _)),
             rlm_authority:rlm_set_authority(session(SessionId), allow_session, _),
             reply_ok(Frame, _{started:true, already_started:false, mode:"direct"})
         ;   reply_runtime_outcome(Frame, session_start, Outcome)
@@ -262,6 +265,11 @@ run_turn_guarded(Frame, Conversation, Token, Mode) :-
                      _{code:"cancelled", message:"canonical Prolog-RLM turn cancelled"})
     ;   Outcome = ok(Turn)
     ->  turn_payload(Turn, Model, ProviderName, Mode, Payload),
+        (   get_dict(context, Payload, ContextPayload)
+        ->  retractall(sidecar_context(Frame.session_id, _)),
+            assertz(sidecar_context(Frame.session_id, ContextPayload))
+        ;   true
+        ),
         emit_event(Frame.session_id, Frame.request_id, "turn_finished", _{status:"ok", mode:Mode}),
         reply_ok(Frame, Payload)
     ;   Outcome = error(Error)
@@ -556,9 +564,65 @@ turn_payload(Turn, Model, ProviderName, Mode, Payload) :-
     ->  UsageField = _{usage:Usage}
     ;   UsageField = _{}
     ),
+    (   turn_context_payload(Turn, ContextPayload)
+    ->  ContextField = _{context:ContextPayload}
+    ;   ContextField = _{}
+    ),
     put_dict(UsageField,
              _{text:AssistantText, provider:ProviderText, model:ModelText, mode:Mode},
+             BasePayload),
+    put_dict(ContextField, BasePayload, Payload).
+
+%% Provider-visible context occupancy from the canonical conversation context
+%% ledger. The UI context meter and DSH token meter use this exact ceiling and
+%% charged token total rather than re-estimating from cumulative usage.
+turn_context_payload(Turn, Payload) :-
+    get_dict(context, Turn, Context),
+    is_dict(Context),
+    get_dict(ledger, Context, Ledger),
+    is_dict(Ledger),
+    get_dict(limit, Ledger, Limit),
+    integer(Limit), Limit > 0,
+    get_dict(total_tokens, Ledger, Total),
+    integer(Total), Total >= 0,
+    !,
+    Percent is min(100, round((Total * 100) / Limit)),
+    ledger_optional(Ledger, remaining_tokens, Remaining),
+    ledger_optional(Ledger, operator_limit, OperatorLimit),
+    ledger_optional(Ledger, provider_limit, ProviderLimit),
+    ledger_optional(Ledger, visible_fixed_tokens, VisibleFixed),
+    ledger_optional(Ledger, host_only_metadata_tokens, HostOnly),
+    ledger_optional(Ledger, selected_context_tokens, SelectedContext),
+    ledger_optional(Ledger, reserve_output_tokens, ReserveOutput),
+    ledger_optional(Ledger, safety_margin_tokens, SafetyMargin),
+    context_optional(Context, context_pressure, Pressure),
+    context_optional(Context, omitted_units, OmittedUnits),
+    dict_create(Base, context, [tokens:Total, limit:Limit, percent:Percent]),
+    put_dict(_{remaining:Remaining,
+               operator_limit:OperatorLimit,
+               provider_limit:ProviderLimit,
+               visible_fixed_tokens:VisibleFixed,
+               host_only_metadata_tokens:HostOnly,
+               selected_context_tokens:SelectedContext,
+               reserve_output_tokens:ReserveOutput,
+               safety_margin_tokens:SafetyMargin,
+               pressure:Pressure,
+               omitted_units:OmittedUnits},
+             Base,
              Payload).
+
+ledger_optional(Dict, Key, Value) :-
+    (   get_dict(Key, Dict, Found),
+        number(Found)
+    ->  Value = Found
+    ;   Value = null
+    ).
+
+context_optional(Dict, Key, Value) :-
+    (   get_dict(Key, Dict, Found)
+    ->  Value = Found
+    ;   Value = null
+    ).
 
 %% Structured error classification: budget exhaustion is surfaced as its own
 %% code so callers never parse Prolog terms to distinguish exhausted turns
@@ -624,7 +688,14 @@ session_inspect(Frame) :-
         rlm_conversation:conversation_stats(Conversation, Outcome),
         (   Outcome = ok(Stats)
         ->  ( sidecar_turn(SessionId, _, _) -> Busy = true ; Busy = false ),
-            reply_ok(Frame, _{session_id:SessionId, busy:Busy, mode:Mode, stats:Stats})
+            (   sidecar_context(SessionId, ContextPayload)
+            ->  ContextField = _{context:ContextPayload}
+            ;   ContextField = _{}
+            ),
+            put_dict(ContextField,
+                     _{session_id:SessionId, busy:Busy, mode:Mode, stats:Stats},
+                     InspectPayload),
+            reply_ok(Frame, InspectPayload)
         ;   reply_runtime_outcome(Frame, inspect, Outcome)
         )
     ;   reply_error(Frame, "session_not_found", _{message:"unknown session"})

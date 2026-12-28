@@ -62,6 +62,7 @@ export class PrologBackedAgent {
   private readonly turnOptions: AdapterOptions;
   private agentStatus: "idle" | "running" = "idle";
   private lastTurn: number;
+  private lastRequestContext: string | undefined;
   private activity: Promise<void> = Promise.resolve();
   private cancelCause: unknown;
 
@@ -195,11 +196,27 @@ export class PrologBackedAgent {
       if (typeof assistantText !== "string" || assistantText.length === 0) {
         throw new ProtocolError("invalid_turn_response", "Prolog turn returned no assistant text");
       }
+      const sourceModel = response.model ?? this.turnOptions.model ?? "unknown";
+      // Publish route capacity to DSH's token meter so the built-in context
+      // meter renders occupancy for AgentProlog turns. Only logged when the
+      // sidecar reports a valid context ledger ceiling.
+      const contextWindow = response.context?.limit;
+      if (contextWindow !== undefined && Number.isSafeInteger(contextWindow) && contextWindow > 0) {
+        const key = `${response.provider}\0${sourceModel}\0${String(contextWindow)}`;
+        if (key !== this.lastRequestContext) {
+          this.session.append("request/context", {
+            provider: response.provider,
+            model: sourceModel,
+            contextWindow,
+          });
+          this.lastRequestContext = key;
+        }
+      }
       const assistant = createAssistantMessage({
         content: [{ type: "text", text: assistantText }],
         source: {
           provider: response.provider,
-          model: response.model ?? this.turnOptions.model ?? "unknown",
+          model: sourceModel,
         },
       });
       this.session.append("assistant/message", {

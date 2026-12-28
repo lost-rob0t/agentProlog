@@ -54,6 +54,32 @@ Ctrl+C cancels a running turn (`session.cancel` → the Prolog cancellation toke
 
 Skills are prolog-rlm's confined `SKILL.md` packages, loaded into the runtime catalog and offered to every turn as prompt units — they never gain execution authority. The TUI loads `AGENTPROLOG_SKILLS` roots (colon-separated, `external`) plus `./skills` (project) at startup; the DSH plugin takes them via config `skills.roots`. `/skills` lists what is loaded.
 
+## Web GUI: budgets, context meter, and skills
+
+The plugin ships a browser half (`packages/agentprolog/client.js`, declared via
+`dsh.client` and `exports["./client"]`) that DSH composes through the normal
+plugin roster. Mount the plugin by package name so the client-modules scanner
+can resolve its package metadata; no DSH core files are patched.
+
+- **Budgets** — the Host registers the `agentprolog` settings namespace with
+  optional `maxRecursionDepth`, `maxIterations`, `maxModelCalls`,
+  `maxToolCalls`, `maxTotalTokens`, and `timeLimit` fields. The AgentProlog
+  settings section edits them live; saved values are forwarded on every turn
+  payload. Clearing a field re-inherits the composition defaults.
+- **Context meter** — the sidecar returns the canonical Prolog-RLM context
+  ledger on every turn (`context` in the turn response and `session.inspect`).
+  The plugin logs `request/context` capacity into the DSH session log so the
+  built-in context meter renders occupancy, and adds a Prolog-RLM composer dock
+  plus settings-section meters with token/limit/pressure readings. Session
+  header mode buttons switch `/direct`, `/symbolic`, and `/symbolic-recursive`
+  through the existing commands.
+- **Skills** — the settings section lists the loaded catalog and loads skills
+  from a local directory, a git repository URL (shallow clone into
+  `~/.local/state/agentprolog/skills`), or a raw `SKILL.md` URL. Every source is
+  admitted through the sidecar's confined `rlm_skill` boundary. The plugin-owned
+  `/agentprolog` route is loopback-only because skill sources touch the
+  filesystem and network.
+
 ## Reasoning modes
 
 One session-scoped router resolves exactly one backend per turn. Mode transitions are canonical state changes performed by real DSH commands — the model never interprets them.
@@ -82,7 +108,7 @@ The sidecar binary is flake-provided (`nix build .#agentprolog-sidecar`); the de
 
 ```sh
 dsh plugin --profile agentprolog add <path-or-package-of-packages/agentprolog>
-export AGENTPROLOG_DSH_PLUGIN=<plugin package path>
+export AGENTPROLOG_DSH_PLUGIN=@agentprolog/dsh   # package installed into the DSH profile
 export AGENTPROLOG_SIDECAR=$(nix build .#agentprolog-sidecar --print-out-paths)/bin/agentprolog-sidecar
 dsh --profile agentprolog --patch profiles/agentprolog.patch.yml
 ```

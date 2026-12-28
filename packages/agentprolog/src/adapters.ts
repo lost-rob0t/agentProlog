@@ -1,3 +1,4 @@
+import { parseContextTelemetry } from "./context.js";
 import { ProtocolError } from "./errors.js";
 import type { AgentPrologMode } from "./modes.js";
 import type { Bridge } from "./bridge.js";
@@ -153,7 +154,8 @@ function outcomeFromResponse(response: ResponseFrame, mode: AgentPrologMode): Tu
   const model = typeof payload.model === "string" ? payload.model : null;
   const usage = normalizeUsage(payload.usage);
   const meta = isRecord(payload.meta) ? payload.meta : undefined;
-  return { text, provider, model, usage, mode, meta };
+  const context = parseContextTelemetry(payload.context);
+  return { text, provider, model, usage, ...(context === undefined ? {} : { context }), mode, meta };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

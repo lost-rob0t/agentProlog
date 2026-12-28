@@ -1,10 +1,19 @@
 import type { Context } from "@deepseek-ai/cordis";
 import type { CommandRuntime } from "@deepseek-ai/dsh-commands";
 
-import { executeTurnViaBridge, type AdapterOptions } from "./adapters.js";
+import { executeTurnViaBridge } from "./adapters.js";
+import {
+  AGENTPROLOG_SETTINGS_NAMESPACE,
+  AgentPrologSettingsSchema,
+  applyBudgets,
+  pickBudgets,
+  type BudgetValues,
+  type MutableTurnOptions,
+} from "./budgets.js";
 import { assertHarnessCompatibility, type HarnessIdentity } from "./compatibility.js";
 import { modeCommandDefinitions } from "./commands.js";
 import { PrologAgentFactory } from "./agent-factory.js";
+import { registerAgentPrologGui } from "./gui.js";
 import {
   MediaRegistry,
   createMediaTools,
@@ -15,11 +24,13 @@ import {
   type RunningHostToolBridge,
 } from "./media/index.js";
 import { isRecord } from "./media/types.js";
-import { DEFAULT_MODE, parseMode, type AgentPrologMode } from "./modes.js";
+import { AGENTPROLOG_MODES, DEFAULT_MODE, parseMode, type AgentPrologMode } from "./modes.js";
 import { PROTOCOL_VERSION } from "./protocol.js";
 import { ModeRouter } from "./router.js";
+import { RuntimeStateStore } from "./runtime-state.js";
 import { SidecarTransport } from "./sidecar.js";
 import { loadSkillRoots, type SkillRoot } from "./skills.js";
+import { SkillSourceManager } from "./skills-manager.js";
 
 export const name = "agentprolog";
 export const inject = ["agents", "sessions", "commands"] as const;
@@ -61,6 +72,8 @@ export interface AgentPrologService {
   readonly describe: () => unknown;
   readonly capabilities: () => Record<string, unknown>;
   readonly router: ModeRouter;
+  /** JSON-safe GUI state snapshot: runtime, budgets, skills, session meters. */
+  readonly state: () => Record<string, unknown>;
 }
 
 /**
@@ -96,17 +109,15 @@ export async function apply(
 
   const defaults = config.defaults ?? {};
   const defaultMode = defaults.mode === undefined ? DEFAULT_MODE : parseMode(defaults.mode);
-  const turnOptions: AdapterOptions = {
+  const baseBudgets: BudgetValues = pickBudgets(defaults);
+  const turnOptions: MutableTurnOptions = {
     ...(defaults.provider === undefined ? {} : { provider: defaults.provider }),
     ...(defaults.model === undefined ? {} : { model: defaults.model }),
-    ...(defaults.maxRecursionDepth === undefined ? {} : { maxRecursionDepth: defaults.maxRecursionDepth }),
-    ...(defaults.maxIterations === undefined ? {} : { maxIterations: defaults.maxIterations }),
-    ...(defaults.maxModelCalls === undefined ? {} : { maxModelCalls: defaults.maxModelCalls }),
-    ...(defaults.maxToolCalls === undefined ? {} : { maxToolCalls: defaults.maxToolCalls }),
-    ...(defaults.maxTotalTokens === undefined ? {} : { maxTotalTokens: defaults.maxTotalTokens }),
-    ...(defaults.timeLimit === undefined ? {} : { timeLimit: defaults.timeLimit }),
   };
+  applyBudgets(turnOptions, baseBudgets);
   const sessionCwds = new Map<string, string>();
+  const runtimeState = new RuntimeStateStore();
+  runtimeState.setBudgets(baseBudgets);
 
   const hostLogger = (ctx as unknown as { logger?: { info?: (message: string) => void; warn?: (message: string) => void } }).logger;
   const logger = {
@@ -133,10 +144,42 @@ export async function apply(
     emit("agentprolog/runtime/event", event);
     logger.info(`agentprolog runtime event session=${String(event.session_id)} run=${String(event.run_id)} event=${String(event.event)} sequence=${String(event.sequence)}`);
   });
+  const skillsManager = new SkillSourceManager({ transport, logger });
+
+  const attachSettings = (sctx: { settings?: { register?: (...args: unknown[]) => unknown } }): void => {
+    const settings = sctx.settings;
+    if (settings === undefined || typeof settings.register !== "function") return;
+    try {
+      const scope = settings.register(AGENTPROLOG_SETTINGS_NAMESPACE, AgentPrologSettingsSchema, {
+        base: baseBudgets,
+        applies: "live",
+      }) as {
+        get: () => unknown;
+        watch: (callback: (next: unknown) => void) => () => void;
+      };
+      const applyResolved = (value: unknown): void => {
+        const budgets = pickBudgets(value);
+        applyBudgets(turnOptions, budgets);
+        runtimeState.setBudgets(budgets);
+      };
+      applyResolved(scope.get());
+      scope.watch(next => applyResolved(next));
+    } catch (error) {
+      logger.warn(`agentprolog settings namespace registration failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  const injectFn = (ctx as unknown as { inject?: (deps: readonly string[], callback: (sctx: unknown) => void) => unknown }).inject;
+  if (typeof injectFn === "function") {
+    injectFn.call(ctx, ["settings"], sctx => attachSettings(sctx as { settings?: { register?: (...args: unknown[]) => unknown } }));
+  } else {
+    const settings = (ctx as unknown as { get?: (name: string) => unknown }).get?.call(ctx, "settings");
+    if (settings !== undefined) attachSettings({ settings: settings as { register?: (...args: unknown[]) => unknown } });
+  }
 
   let removeCommands: (() => void) | undefined;
   let removeService: (() => void) | undefined;
   let removeFactory: (() => void) | undefined;
+  let disposeGui: (() => void) | undefined;
   let mediaBridge: RunningHostToolBridge | undefined;
   const mediaDisposers: Array<() => void> = [];
   let mediaCleaned = false;
@@ -168,7 +211,14 @@ export async function apply(
     // aborts startup instead of silently running without skills.
     if (config.skills?.roots?.length) {
       const skills = await loadSkillRoots(transport, config.skills.roots);
+      await skillsManager.seed(skills, config.skills.roots);
       logger.info(`agentprolog skills loaded count=${skills.length}`);
+    } else {
+      try {
+        await skillsManager.refresh();
+      } catch (error) {
+        logger.warn(`agentprolog skill catalog refresh failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
 
     if (config.media?.providers && Object.keys(config.media.providers).length > 0) {
@@ -270,16 +320,39 @@ export async function apply(
       );
     }
 
+    const buildState = (): Record<string, unknown> => ({
+      runtime: {
+        protocol_version: description.payload.protocol_version,
+        runtime: description.payload.runtime,
+        capabilities: transport.capabilities(),
+        default_mode: defaultMode,
+        modes: [...AGENTPROLOG_MODES],
+      },
+      budgets: pickBudgets(turnOptions),
+      skills: skillsManager.listSkills(),
+      roots: skillsManager.listRoots(),
+      sessions: runtimeState.snapshot(),
+      updated_at: new Date().toISOString(),
+    });
     const service: AgentPrologService = {
       request: frame => transport.request(frame),
       describe: () => description,
       capabilities: () => transport.capabilities(),
       router: undefined as never,
+      state: buildState,
     };
+    disposeGui = registerAgentPrologGui(ctx, { state: buildState, skills: skillsManager, logger });
+    if (disposeGui !== undefined) {
+      const disposeRoute = disposeGui;
+      ctx.effect(() => disposeRoute, "agentprolog.gui.route");
+    }
 
     const router = new ModeRouter({
       defaultMode,
-      onModeChange: observeModeChange,
+      onModeChange: event => {
+        runtimeState.setMode(event.sessionId, event.to as AgentPrologMode);
+        observeModeChange(event);
+      },
       onTurnSettled: record => {
         emit("agentprolog/turn/settled", record);
         logger.info(
@@ -287,12 +360,29 @@ export async function apply(
           `duration_ms=${record.durationMs} cancelled=${record.cancelled}${record.error === undefined ? "" : ` error=${record.error}`}`,
         );
       },
-      execute: (request, mode) => executeTurnViaBridge(transport.activeBridge!, {
-        sessionId: request.sessionId,
-        text: request.text,
-        mode,
-        options: turnOptions,
-      }),
+      execute: async (request, mode) => {
+        const startedAt = Date.now();
+        runtimeState.markTurnStart(request.sessionId, mode);
+        try {
+          const outcome = await executeTurnViaBridge(transport.activeBridge!, {
+            sessionId: request.sessionId,
+            text: request.text,
+            mode,
+            options: turnOptions,
+          });
+          runtimeState.markTurnSuccess(request.sessionId, outcome, Date.now() - startedAt, pickBudgets(turnOptions));
+          return outcome;
+        } catch (error) {
+          runtimeState.markTurnFailure(
+            request.sessionId,
+            mode,
+            error instanceof Error ? error.message : String(error),
+            Date.now() - startedAt,
+            pickBudgets(turnOptions),
+          );
+          throw error;
+        }
+      },
     });
     (service as { router: ModeRouter }).router = router;
 
@@ -308,8 +398,13 @@ export async function apply(
       {
         turn: turnOptions,
         onSessionCwd: (id, cwd) => {
-          if (cwd === undefined) sessionCwds.delete(id);
-          else sessionCwds.set(id, cwd);
+          if (cwd === undefined) {
+            sessionCwds.delete(id);
+            runtimeState.forgetSession(id);
+          } else {
+            sessionCwds.set(id, cwd);
+            runtimeState.setCwd(id, cwd);
+          }
         },
       },
     );
@@ -353,6 +448,11 @@ export async function apply(
     }
     try {
       removeFactory?.();
+    } catch {
+      // disposal best-effort during failed startup
+    }
+    try {
+      disposeGui?.();
     } catch {
       // disposal best-effort during failed startup
     }
