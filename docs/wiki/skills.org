@@ -81,16 +81,19 @@ above does not configure credentials or supply tool grants. For provider and
 operator settings, see [[file:configuration-reference.org][Configuration reference]] and
 [[file:configuration-cookbook.org][Configuration cookbook]].
 
-To validate the data without starting a session or calling a provider, run in an
-environment with the pinned =prolog-rlm-swipl= launcher:
+To validate the data without starting a session or calling a provider, run with
+plain =swipl= where the =prolog-rlm= pack is installed in SWI-Prolog's standard
+pack location (for example =nix develop=) and pass the checkout's =prolog/=
+directory as a library path:
 
 #+begin_src sh
-prolog-rlm-swipl -q -s prolog/agentprolog_skills.pl \
-  -g "load_skill_units(['/absolute/path/to/project/skills/checklist.pl'],[U]),get_dict(unit,U,Identity),writeln(Identity),halt"
+swipl -q -p library=/absolute/path/to/AgentProlog/prolog -g "use_module(library(agentprolog_skills)),load_skill_units(['/absolute/path/to/project/skills/checklist.pl'],[U]),get_dict(unit,U,Identity),writeln(Identity),halt"
 #+end_src
 
-Run this from the AgentProlog repository root. Successful loading alone is not
-proof that a later provider request contains the skill.
+A source checkout can instead load =prolog/agentprolog_skills.pl= with an
+explicit runtime =-p library= path, or use the legacy =prolog-rlm-swipl=
+wrapper. Successful loading alone is not proof that a later provider request
+contains the skill.
 
 * Native format, validation, and provenance
 

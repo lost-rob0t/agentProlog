@@ -73,12 +73,17 @@ The output is one =agentprolog_skills([...]).= term. Each converted unit has
 metadata, and Markdown provenance. Formatting is machine serialization; do
 not depend on a particular indentation or dict-key order.
 
-Inspect and validate before activating it:
+Inspect and validate before activating it with plain =swipl= and the installed
+=prolog-rlm= pack (Nix development shell or standard SWI pack location), plus
+=-p library= for the checkout's AgentProlog modules:
 
 #+begin_src sh
-prolog-rlm-swipl -q -s prolog/agentprolog_skills.pl \
-  -g "load_skill_units(['/absolute/path/to/project/skills/imported-acceptance.pl'],[U]),get_dict(unit,U,Identity),get_dict(provenance,U,Source),writeln(Identity),writeln(Source),halt"
+swipl -q -p library=/absolute/path/to/AgentProlog/prolog -g "use_module(library(agentprolog_skills)),load_skill_units(['/absolute/path/to/project/skills/imported-acceptance.pl'],[U]),get_dict(unit,U,Identity),get_dict(provenance,U,Source),writeln(Identity),writeln(Source),halt"
 #+end_src
+
+A source checkout can instead load =prolog/agentprolog_skills.pl= with an
+explicit runtime =-p library= path, or use the legacy =prolog-rlm-swipl=
+wrapper as a compatibility convenience.
 
 Then use this reviewed =PROJECT/.agentprolog/config.pl=:
 

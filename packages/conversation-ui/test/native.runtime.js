@@ -9,7 +9,7 @@ import { Client } from '../src/client.js';
 import { PROTOCOL } from '../src/projection.js';
 import { render } from '../src/render.js';
 const root = process.env.PROLOG_RLM_SOURCE;
-assert.ok(root, 'PROLOG_RLM_SOURCE must point to the exact pinned upstream source');
+assert.ok(root, 'PROLOG_RLM_SOURCE must point to the exact pinned upstream source fixture checkout');
 const swipl = process.env.SWIPL ?? 'swipl';
 const fixture = resolve(root, 'test/support/prolog_agent_ui_fixture.pl');
 // Upstream's hyphenated launcher initializes main/0 but only defines main/1.

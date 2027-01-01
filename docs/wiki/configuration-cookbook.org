@@ -22,7 +22,7 @@ The complete source files live in [[file:../../examples/configurations/][example
 
 These examples are executable trusted Prolog, not sandboxed settings. Review their code and dependencies before loading them. Tool grants constrain runtime tool invocation; they do not constrain directives or arbitrary Prolog executed while loading a trusted file.
 
-All shell blocks below run from the AgentProlog repository root in a shell with SWI-Prolog and Node available. Set =PROLOG_RLM_SOURCE= to a checkout of the runtime revision pinned by this repository; the examples do not download one. The default flake application provides the interactive terminal UI. =--json= is not an application flag.
+All shell blocks below run from the AgentProlog repository root in a shell with SWI-Prolog and Node available. Set =PROLOG_RLM_SOURCE= to a checkout of the runtime revision pinned by this repository; the examples do not download one. With the =prolog_rlm= pack installed in SWI-Prolog's standard pack location (as in =nix develop=), omit the =-p "library=$PROLOG_RLM_SOURCE/prolog"= argument and use plain =swipl=. The default flake application provides the interactive terminal UI. =--json= is not an application flag.
 
 * Choose a starting point
 

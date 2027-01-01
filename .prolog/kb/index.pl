@@ -4,3 +4,4 @@
 :- ensure_loaded('session_lifecycle.pl').
 :- ensure_loaded('documentation.pl').
 :- ensure_loaded('continuous_integration.pl').
+:- ensure_loaded('installed_library.pl').

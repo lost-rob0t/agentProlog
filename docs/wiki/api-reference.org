@@ -258,7 +258,7 @@ Authoritative parser/help: [[file:../../packages/conversation-ui/src/cli.js][cli
 
 No supported =--model=, =--provider=, =--budget=, =--prompt=, =--task=, =--headless= or short-option interface is implemented here. Configure runtime selection/budget ceilings with trusted Prolog. Missing values/unknown flags fail. Keep =--sidecar-arg= for external adapters; =--config= / plugin/package flags are incompatible with external mode.
 
-Environment: =AGENTPROLOG_SESSION= is the bundled host launcher (set by Nix application); =AGENTPROLOG_SIDECAR= selects an external adapter. =XDG_STATE_HOME= selects the state root, otherwise =~/.local/state= is used. =PROLOG_RLM_SOURCE= / =SWIPL= are test/development driver controls, not application CLI flags.
+Environment: =AGENTPROLOG_SESSION= is the bundled host launcher (set by Nix application); =AGENTPROLOG_SIDECAR= selects an external adapter. =XDG_STATE_HOME= selects the state root, otherwise =~/.local/state= is used. =PROLOG_RLM_SOURCE= / =SWIPL= are test/development driver controls, not application CLI flags. =PROLOG_RLM_SOURCE= selects exact source-checkout mode; when unset, test processes use plain =swipl= and resolve =library(rlm)= from the pack installed in SWI-Prolog's standard location.
 
 Direct host argv is =agentprolog-session STATE_DIRECTORY PROJECT [options]=. Its parser supports =--allow-model=, =--allow-context=, =--allow-tool=, =--trust-project=, =--plugin=, =--package=, =--agent= and =--config=, even though its short usage string lists only trust/plugin flags. Use the UI's complete help for normal application invocation.
 

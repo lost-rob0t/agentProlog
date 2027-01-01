@@ -17,19 +17,24 @@
       let
         pkgs = import nixpkgs { inherit system; };
         upstream = prolog-rlm.packages.${system}.default;
-        upstreamSwipl = "${upstream}/bin/prolog-rlm-swipl";
+        # Install the pinned upstream pack into SWI-Prolog's standard
+        # extra-pack directory so plain swipl resolves library(rlm) without
+        # SWIPL_PACK_PATH.
+        swiProlog = pkgs."swi-prolog".override {
+          extraPacks = [ "'file://${upstream}/share/swi-prolog/pack/prolog_rlm'" ];
+        };
         sessionHost = pkgs.writeShellApplication {
           name = "agentprolog-session";
-          runtimeInputs = [ upstream ];
+          runtimeInputs = [ swiProlog ];
           text = ''
-            exec ${upstreamSwipl} -q -p library=${./prolog} -s ${./prolog}/agentprolog_session.pl -- "$@"
+            exec swipl -q -p library=${./prolog} -s ${./prolog}/agentprolog_session.pl -- "$@"
           '';
         };
         importSkill = pkgs.writeShellApplication {
           name = "agentprolog-import-skill";
-          runtimeInputs = [ upstream ];
+          runtimeInputs = [ swiProlog ];
           text = ''
-            exec ${upstreamSwipl} -q -s ${./prolog}/agentprolog_import_skill.pl -- "$@"
+            exec swipl -q -s ${./prolog}/agentprolog_import_skill.pl -- "$@"
           '';
         };
         agentProlog = pkgs.writeShellApplication {
@@ -63,7 +68,7 @@
         apps.import-skill = flake-utils.lib.mkApp { drv = importSkill; };
 
         devShells.default = pkgs.mkShell {
-          packages = [ upstream pkgs.nodejs_22 pkgs.python3 importSkill ];
+          packages = [ swiProlog pkgs.nodejs_22 pkgs.python3 importSkill ];
         };
 
         checks.conversation-cli = pkgs.runCommand "agentprolog-conversation-cli" {
@@ -74,9 +79,12 @@
         '';
 
         checks.generic-native = pkgs.runCommand "agentprolog-generic-native" {
-          nativeBuildInputs = [ upstream pkgs.nodejs_22 ];
+          nativeBuildInputs = [ swiProlog pkgs.nodejs_22 ];
         } ''
-          ${upstreamSwipl} -q \
+          export HOME="$TMPDIR/home"
+          mkdir -p "$HOME" "$TMPDIR/outside-source"
+          cd "$TMPDIR/outside-source"
+          swipl -q \
             -s ${self}/test/agentprolog_config_test.pl \
             -s ${self}/test/agentprolog_agents_test.pl \
             -s ${self}/test/agentprolog_skills_test.pl \
@@ -88,24 +96,25 @@
         '';
 
         checks.native-skill-import = pkgs.runCommand "agentprolog-native-skill-import" {
-          nativeBuildInputs = [ importSkill upstream ];
+          nativeBuildInputs = [ importSkill swiProlog ];
         } ''
+          export HOME="$TMPDIR/home"
+          mkdir -p "$HOME" "$TMPDIR/outside-source"
+          cd "$TMPDIR/outside-source"
           agentprolog-import-skill ${self}/skills/markdown-to-prolog "$TMPDIR/imported.pl"
-          ${upstreamSwipl} -q -s ${self}/prolog/agentprolog_skills.pl \
-            -g "load_skill_units(['$TMPDIR/imported.pl'],[_]),halt"
+          swipl -q -p library=${self}/prolog -g "use_module(library(agentprolog_skills)),load_skill_units(['$TMPDIR/imported.pl'],[_]),halt"
           touch "$out"
         '';
 
         checks.documentation = pkgs.runCommand "agentprolog-org-documentation" {
-          nativeBuildInputs = [ upstream pkgs.nodejs_22 pkgs.python3 ];
+          nativeBuildInputs = [ swiProlog pkgs.nodejs_22 pkgs.python3 ];
         } ''
           export LANG=C.UTF-8
           export LC_ALL=C.UTF-8
           python3 -B ${self}/scripts/check-docs.py --root ${self}
           python3 -B -m unittest discover -s ${self}/test -p test_documentation.py
           python3 -B ${self}/scripts/check-tutorial.py \
-            --runtime-lib ${upstream}/share/swi-prolog/pack/prolog_rlm/prolog \
-            --swipl ${upstreamSwipl} --node ${pkgs.nodejs_22}/bin/node
+            --swipl ${swiProlog}/bin/swipl --node ${pkgs.nodejs_22}/bin/node
           touch "$out"
         '';
 
@@ -119,12 +128,37 @@
         '';
 
         checks.runtime-load = pkgs.runCommand "agentprolog-runtime-load" {
-          nativeBuildInputs = [ upstream ];
+          nativeBuildInputs = [ swiProlog ];
         } ''
           export HOME="$TMPDIR/home"
-          mkdir -p "$HOME"
-          cd "$TMPDIR"
-          ${upstreamSwipl} -q -g "use_module(library(rlm)),halt"
+          mkdir -p "$HOME" "$TMPDIR/outside-source"
+          cd "$TMPDIR/outside-source"
+          swipl -q -g "use_module(library(rlm)),rlm:rlm_ready,halt"
+          touch "$out"
+        '';
+
+        checks.agentprolog-modules-load = pkgs.runCommand "agentprolog-modules-load" {
+          nativeBuildInputs = [ swiProlog ];
+        } ''
+          export HOME="$TMPDIR/home"
+          mkdir -p "$HOME" "$TMPDIR/outside-source"
+          cd "$TMPDIR/outside-source"
+          swipl -q -p library=${self}/prolog -g "use_module(library(rlm)),use_module(library(agentprolog_config)),use_module(library(agentprolog_skills)),use_module(library(agentprolog_prompt)),use_module(library(agentprolog_workspace_tools),[workspace_tools/2]),use_module(library(agentprolog_check_tool),[syntax_check_tool/3]),halt"
+          touch "$out"
+        '';
+
+        checks.session-host-usage = pkgs.runCommand "agentprolog-session-host-usage" {
+          nativeBuildInputs = [ sessionHost ];
+        } ''
+          export HOME="$TMPDIR/home"
+          mkdir -p "$HOME" "$TMPDIR/outside-source"
+          cd "$TMPDIR/outside-source"
+          set +e
+          agentprolog-session >usage.txt 2>&1
+          status=$?
+          set -e
+          test "$status" -eq 2
+          grep -F "Usage: agentprolog-session" usage.txt
           touch "$out"
         '';
 
@@ -136,11 +170,11 @@
         '';
 
         checks.zara-runtime-profile = pkgs.runCommand "agentprolog-zara-runtime-profile" {
-          nativeBuildInputs = [ upstream agentPrologZaraRuntime ];
+          nativeBuildInputs = [ swiProlog agentPrologZaraRuntime ];
         } ''
           export HOME="$TMPDIR/home"
           mkdir -p "$HOME"
-          prolog-rlm-swipl -q -g "use_module(library(rlm_zara_runtime)),rlm_zara_runtime:zara_runtime_set_profiles([agentprolog]),rlm_zara_runtime:zara_runtime_descriptor(D),get_dict(id,D,\"prolog-rlm\"),get_dict(profiles,D,[\"agentprolog\"]),halt"
+          swipl -q -g "use_module(library(rlm_zara_runtime)),rlm_zara_runtime:zara_runtime_set_profiles([agentprolog]),rlm_zara_runtime:zara_runtime_descriptor(D),get_dict(id,D,\"prolog-rlm\"),get_dict(profiles,D,[\"agentprolog\"]),halt"
           agentprolog-zara-runtime --help 2>&1 | grep -F "Usage: prolog-rlm-zara"
           touch "$out"
         '';

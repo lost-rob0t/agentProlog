@@ -88,14 +88,17 @@ Neither example adds that trust or any tool/model grant on the caller's behalf.
 
 When using a checkout-based SWI launcher instead of the packaged session host,
 prefix arguments can be passed explicitly. Each occurrence is exactly one argv
-element; arguments are not interpolated as shell code:
+element; arguments are not interpolated as shell code. Plain =swipl= works when
+the =prolog_rlm= pack is installed in SWI-Prolog's standard pack location;
+a source-checkout wrapper such as =prolog-rlm-swipl= remains a compatibility
+option:
 
 #+begin_src sh
-# pinned_swipl must expose the pinned Prolog-RLM libraries.
-pinned_swipl=/absolute/path/to/pinned/prolog-rlm-swipl
+# Plain SWI-Prolog with the installed prolog-rlm pack available.
+installed_swipl="$(command -v swipl)"
 checkout=/absolute/path/to/AgentProlog
 node "$checkout/examples/scripts/inspect-session.mjs" \
-  --executable "$pinned_swipl" \
+  --executable "$installed_swipl" \
   --executable-arg -q \
   --executable-arg -s \
   --executable-arg "$checkout/prolog/agentprolog_session.pl" \
@@ -177,19 +180,21 @@ translate a timeout into an automatic retry.
 
 [[file:../../examples/scripts/import-and-check-skill.sh][import-and-check-skill.sh]] wraps the native importer and
 [[file:../../examples/scripts/check-skill.pl][check-skill.pl]] validation entry point. It needs Bash, an explicit
-=agentprolog-import-skill= executable, and an explicit SWI executable with the
-pinned runtime libraries. Plain system SWI without those libraries is not an
-equivalent substitute.
+=agentprolog-import-skill= executable, and an SWI executable whose library path
+resolves =library(rlm)= (plain =swipl= with the pack installed in
+SWI-Prolog's standard location, or a source-checkout wrapper). Plain system SWI
+without those libraries is not an equivalent substitute.
 
 #+begin_src sh
 import_store=$(nix build --no-link --print-out-paths .#import-skill)
-# Supply the SWI launcher from the matching pinned Prolog-RLM runtime.
-pinned_swipl=/absolute/path/to/pinned/prolog-rlm-swipl
+# Plain swipl must resolve library(rlm) from the standard installed pack;
+# the legacy prolog-rlm-swipl wrapper also remains usable.
+installed_swipl="$(command -v swipl)"
 checkout=/absolute/path/to/AgentProlog
 
 bash "$checkout/examples/scripts/import-and-check-skill.sh" \
   --importer "$import_store/bin/agentprolog-import-skill" \
-  --swipl "$pinned_swipl" \
+  --swipl "$installed_swipl" \
   --source "$checkout/skills/markdown-to-prolog" \
   --output /absolute/path/to/new-imported-skill.pl
 #+end_src

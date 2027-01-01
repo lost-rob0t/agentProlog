@@ -302,6 +302,11 @@ AGENTPROLOG_TODO_MAX_COST=0.04 \
 node packages/conversation-ui/test/todo-app-acceptance.js
 #+end_src
 
+For installed-library use, leave =PROLOG_RLM_SOURCE= unset and ensure plain
+=swipl= resolves =library(rlm)= from SWI-Prolog's standard pack location;
+the acceptance evidence then records =runtime_commit: null= rather than a source
+checkout commit.
+
 Do not paste a key into that command. The script checks for =OPENROUTER_API_KEY= for =openrouter=, or =ZAI_API_KEY= for explicitly selected =zai_coding=; it never falls back between them. Defaults are =openai/gpt-4.1-mini= for OpenRouter and =glm-5.3-flash= for Z.AI coding. =AGENTPROLOG_TODO_MODEL= can explicitly change the model.
 
 At most three verification-driven turns are attempted. The default per-invocation target is USD 0.04; the script only accepts a positive =AGENTPROLOG_TODO_MAX_COST= no greater than USD 0.10. Known cumulative usage constrains automatic repair; unknown cost blocks additional repair. Runtime accounting is not a hard provider billing cap, and a separately launched invocation has its own target. The script's narrow approval loop is not authorization for future unattended provider calls.

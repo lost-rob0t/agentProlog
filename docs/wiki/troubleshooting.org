@@ -27,8 +27,11 @@ The state can include objectives, tool contents and approval payloads.
 
 Run commands from the repository root. Set =PROLOG_RLM_SOURCE= to an existing
 checkout matching the pin; do not replace it with an arbitrary newer runtime.
-The names =STATE= and =ARTIFACT_DIR= below are operator-selected paths, not files
-to create in the source tree.
+Alternatively, use an installed =prolog_rlm= SWI pack in SWI-Prolog's standard
+pack location (for example from =swipl pack install=, a distro package, or
+=nix develop=): omit the repeated =-p library=$PROLOG_RLM_SOURCE/prolog= flag in
+the diagnostics below and run plain =swipl=. The names =STATE= and =ARTIFACT_DIR= below are operator-selected
+paths, not files to create in the source tree.
 
 #+begin_src sh
 node --version
@@ -45,6 +48,8 @@ local runtime HEAD against =flake.nix= before running tests:
 
 #+begin_src sh
 bash scripts/check.sh "$PROLOG_RLM_SOURCE"
+# Or, against an installed SWI pack in the standard location:
+bash scripts/check.sh --installed
 #+end_src
 
 This runs synthetic model fixtures with real native tools/processes. It is not
@@ -163,9 +168,12 @@ git -C "$PROLOG_RLM_SOURCE" rev-parse HEAD
 rg -n 'prolog-rlm/|4716ba8|commit|rev' flake.nix flake.lock packages/conversation-ui/test/integration-pins.json
 #+end_src
 
-Fix: use the repository-pinned runtime checkout or packaged Nix closure and its
-library path. Coordinate any pin update with lock, fixture/integration pins and
-the real gate; do not mix old runtime files with new host code.
+Fix: use the repository-pinned runtime checkout or the packaged Nix closure.
+The Nix flake installs the pinned pack into SWI-Prolog's standard =extra-pack=
+directory so plain =swipl= resolves =library(rlm)=; a manual pack install must
+also land in a standard SWI pack location. Coordinate any pin update with lock,
+fixture/integration pins and the real gate; do not mix old runtime files with
+new host code.
 
 Verified limitation: passing tests at another commit or an older historical
 candidate is not proof for this pin. No network fetch or pin update is necessary

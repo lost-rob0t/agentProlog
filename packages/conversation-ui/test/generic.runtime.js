@@ -9,9 +9,8 @@ import { once } from 'node:events';
 import { spawn, execFileSync } from 'node:child_process';
 import { Client } from '../src/client.js';
 import { render } from '../src/render.js';
+import { runtimeLibraryArgs } from './support/prolog-runtime.js';
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
-const runtime = process.env.PROLOG_RLM_SOURCE;
-assert.ok(runtime, 'PROLOG_RLM_SOURCE must name the pinned runtime checkout');
 const support = fileURLToPath(new URL('./support/generic_fixture.pl', import.meta.url));
 const quote = value => `'${value.replaceAll("'", "''")}'`;
 const terminal = c => c.view.state?.run?.outcome?.status;
@@ -33,7 +32,7 @@ async function setup(t, scenario, projectLocal = false) {
   if (projectLocal) await mkdir(join(project,'.agentprolog'));
   const plugin = projectLocal ? join(project,'.agentprolog/config.pl') : join(temp, 'fixture.pl');
   await writeFile(plugin, `:- module(test_generic_profile,[agentprolog_config/1]).\n:- use_module(${quote(support)}).\nagentprolog_config(C) :- configuration(${quote(project)},${scenario},C).\n`);
-  const args = ['-q', '-p', `library=${runtime}/prolog`, '-s', join(repo, 'prolog/agentprolog_session.pl'), '--', state, project, ...(projectLocal ? ['--trust-project'] : ['--plugin', plugin]),
+  const args = ['-q', ...runtimeLibraryArgs(), '-s', join(repo, 'prolog/agentprolog_session.pl'), '--', state, project, ...(projectLocal ? ['--trust-project'] : ['--plugin', plugin]),
     ...['workspace_read','workspace_create','workspace_modify','workspace_write'].flatMap(name => ['--allow-tool',name]), '--allow-context', 'peek'];
   const c = new Client({ command: process.env.SWIPL ?? 'swipl', args }); let stderr = '';
   c.on('diagnostic', x => stderr += x);
@@ -139,7 +138,8 @@ test('installed CLI default generic host loads trusted local config and reads ac
   const launcher=join(temp,'host');
   const shellQuote=value=>`'${value.replaceAll("'","'\\''")}'`;
   const swipl=process.env.SWIPL ?? 'swipl';
-  await writeFile(launcher,`#!/bin/sh\nexec ${shellQuote(swipl)} -q -p ${shellQuote(`library=${runtime}/prolog`)} -s ${shellQuote(join(repo,'prolog/agentprolog_session.pl'))} -- "$@"\n`);
+  const launcherArgs=['-q',...runtimeLibraryArgs(),'-s',join(repo,'prolog/agentprolog_session.pl'),'--'].map(shellQuote).join(' ');
+  await writeFile(launcher,`#!/bin/sh\nexec ${shellQuote(swipl)} ${launcherArgs} "$@"\n`);
   await chmod(launcher,0o700);
   const args=['--project',project,'--state',join(temp,'state'),'--trust-project',
     ...['workspace_read','workspace_create','workspace_modify','workspace_write'].flatMap(name=>['--allow-tool',name]),'--allow-context','peek'];
