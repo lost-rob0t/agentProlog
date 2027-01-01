@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { Client } from '../src/client.js';
 import { verifyTodoApp } from './todo-app-proof.js';
+import { runtimeCommit, runtimeLibraryArgs } from './support/prolog-runtime.js';
 
 assert.equal(process.env.AGENTPROLOG_TODO_LIVE, '1', 'Explicit real-model opt-in required');
 const provider = process.env.AGENTPROLOG_TODO_PROVIDER;
@@ -15,7 +16,6 @@ assert.ok(['openrouter', 'zai_coding'].includes(provider), 'Select an authorized
 const credential = provider === 'openrouter' ? 'OPENROUTER_API_KEY' : 'ZAI_API_KEY';
 assert.ok(process.env[credential], 'Existing authorized credential required');
 const model = process.env.AGENTPROLOG_TODO_MODEL ?? (provider === 'openrouter' ? 'openai/gpt-4.1-mini' : 'glm-5.3-flash');
-const runtime = process.env.PROLOG_RLM_SOURCE; assert.ok(runtime);
 const targetCost = Number(process.env.AGENTPROLOG_TODO_MAX_COST ?? '0.04');
 assert.ok(targetCost > 0 && targetCost <= 0.10);
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
@@ -59,7 +59,7 @@ Use an in-memory collection. No external dependencies, network services, secrets
 Do not create any other file. The implementation will be started and independently HTTP-tested.
 `;
 await writeFile(join(workspace, 'requirements.txt'), requirements);
-const args = ['-q', '-p', `library=${runtime}/prolog`, '-s', join(repo, 'prolog/agentprolog_session.pl'), '--',
+const args = ['-q', ...runtimeLibraryArgs(), '-s', join(repo, 'prolog/agentprolog_session.pl'), '--',
   state, workspace, '--config', operatorConfig];
 const client = new Client({ command: process.env.SWIPL ?? 'swipl', args });
 let fault, phase = 'connect', timer;
@@ -152,7 +152,7 @@ try {
   const evidence = { status: 'passed', provider: route.provider, selected_model: route.selected_model,
     agent: 'builder', config: 'Prolog', skill: 'build-todo', package: 'agentprolog_coding',
     agent_commit: execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-    runtime_commit: execFileSync('git', ['-C', runtime, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+    runtime_commit: runtimeCommit(),
     app_sha256: createHash('sha256').update(code).digest('hex'),
     elapsed_ms: Date.now() - started, attempts: attempts + 1, observed_cost_usd: observedCost, approvals: decisions.size, checks,
     usage: client.view.state.usage, workspace };

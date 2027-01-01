@@ -6,18 +6,17 @@ import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { Client } from '../src/client.js';
 import { verifyLiveProof, INPUT } from './live-proof.js';
+import { runtimeCommit, runtimeLibraryArgs } from './support/prolog-runtime.js';
 
 if (process.env.AGENTPROLOG_LIVE_ACCEPTANCE !== '1' || !process.env.ZAI_API_KEY) {
   throw new Error('Live acceptance requires explicit opt-in and existing ZAI_API_KEY. No model call made.');
 }
-const runtime = process.env.PROLOG_RLM_SOURCE;
-assert.ok(runtime, 'PROLOG_RLM_SOURCE must identify the coordinated provider/runtime checkout');
 const directory = await mkdtemp(join(tmpdir(), 'agentprolog-live-'));
 const workspace = join(directory, 'workspace');
 const { mkdir } = await import('node:fs/promises');
 await mkdir(workspace);
 await writeFile(join(workspace, 'input.txt'), INPUT);
-const client = new Client({ command: process.env.SWIPL ?? 'swipl', args: ['-q', '-p', `library=${runtime}/prolog`,
+const client = new Client({ command: process.env.SWIPL ?? 'swipl', args: ['-q', ...runtimeLibraryArgs(),
   '-s', resolve('test/support/live_workspace_profile.pl'), '--', join(directory, 'state'), workspace] });
 const start = Date.now(); let timer, fault;
 client.on('fault', error => { fault = error.code ?? 'runtime_failure'; });
@@ -60,7 +59,7 @@ try {
   const evidence = { status: 'passed', configured_provider: 'zai_coding', requested_model: 'glm-5.3-flash',
     actual_provider: route.provider, selected_model: route.selected_model,
     agent_commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-    runtime_commit: execFileSync('git', ['-C', runtime, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+    runtime_commit: runtimeCommit(),
     elapsed_ms: Date.now() - start, usage: Object.fromEntries(Object.entries(client.view.state.usage)
       .filter(([key, value]) => ['input_tokens','output_tokens','prompt_tokens','completion_tokens','total_tokens','cost','cost_usd'].includes(key) && typeof value === 'number')),
     approvals: decisions.size, actual_final_bytes: 'GAMMA', tool_names: [...new Set(client.view.state.tools.map(t => t.name))] };

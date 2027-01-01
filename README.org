@@ -106,7 +106,16 @@ pending approvals in =rlm= mode are not bridged into that same continuation.
 nix develop
 nix flake check --print-build-logs
 bash scripts/check.sh /path/to/the/exact/pinned/prolog-rlm
+# Or with prolog-rlm installed in SWI-Prolog's standard pack location:
+bash scripts/check.sh --installed
 #+end_src
+
+In =nix develop= and downstream Nix builds, the flake installs the pinned
+=prolog-rlm= pack into SWI-Prolog's standard =extra-pack= directory via
+=swi-prolog.override { extraPacks = ...; }=, so plain =swipl= resolves
+=library(rlm)= without any environment variable. AgentProlog's own Prolog
+modules are not published as an SWI pack; the session host loads =prolog/= from
+the checkout using its =-p library= option.
 
 Read [[file:docs/wiki/development-and-testing.org][the verification guide]] before
 running credential-bearing scripts. Deterministic fixtures, actual native

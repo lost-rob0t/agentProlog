@@ -19,12 +19,13 @@ def quote(value):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--runtime-lib', required=True, type=Path)
+    parser.add_argument('--runtime-lib', type=Path,
+                        help='Explicit pinned source checkout prolog/ path; omit to use an installed SWI pack')
     parser.add_argument('--swipl', default='swipl')
     parser.add_argument('--node', default=shutil.which('node'))
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
-    runtime = args.runtime_lib.resolve(strict=True)
+    runtime = args.runtime_lib.resolve(strict=True) if args.runtime_lib else None
     if not args.node:
         parser.error('a Node executable is required for the fixed syntax-check tool descriptor')
     tutorial = (repo / 'docs/wiki/tutorial-todo-app.org').read_text()
@@ -58,9 +59,11 @@ def main():
                 'get_dict(capabilities,C,Caps),memberchk(tool(workspace_check),Caps),'
                 '\\+memberchk(tool(workspace_modify),Caps),'
                 "get_dict(selected_skills,C,['build-todo']),halt")
-        subprocess.run([args.swipl, '-q', '-p', f'library={runtime}', '-p',
-                        f'library={repo / "prolog"}', '-g', goal],
-                       env=env, check=True, timeout=30)
+        command = [args.swipl, '-q']
+        if runtime is not None:
+            command += ['-p', f'library={runtime}']
+        command += ['-p', f'library={repo / "prolog"}', '-g', goal]
+        subprocess.run(command, env=env, check=True, timeout=30)
     print('Tutorial operator/project modules loaded through the real configuration API; no model calls.')
 
 

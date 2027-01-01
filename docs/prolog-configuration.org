@@ -27,11 +27,15 @@ research prompts, collection adapters or domain schemas.
 The model, tool invocation, capability/authority checks, budgets and cancellation
 remain in Prolog-RLM. A plugin is not an alternative agent loop.
 
-The installed session host exposes AgentProlog's modules on the Prolog library
-path. Trusted plugins can import =library(agentprolog_workspace_tools)= to
-register generic workspace tools without referring to a checkout path.
-The host owns a durable native effect store in its session state directory;
-opening that store grants no tool capabilities or approval authority.
+The installed session host uses plain =swipl= with the pinned =prolog-rlm=
+pack installed in SWI-Prolog's standard =extra-pack= directory, so the
+canonical =library(rlm)= entrypoint resolves without any environment variable.
+The host also exposes AgentProlog's own =prolog/= directory with =-p library=,
+so trusted plugins can import =library(agentprolog_workspace_tools)= to register
+generic workspace tools without referring to a checkout path. AgentProlog's
+own modules are not installed as a separate SWI pack. The host owns a durable
+native effect store in its session state directory; opening that store grants
+no tool capabilities or approval authority.
 
 * Trust and loading
 
@@ -183,6 +187,9 @@ execution, source/module isolation and recovery. Run it with the pinned runtime:
 
 #+begin_src sh
 swipl -q -p library=/path/to/prolog-rlm/prolog \
+  -g 'load_files(test/agentprolog_config_test),run_tests,halt'
+# Installed-pack alternative (omit the checkout -p library flag):
+swipl -q \
   -g 'load_files(test/agentprolog_config_test),run_tests,halt'
 #+end_src
 

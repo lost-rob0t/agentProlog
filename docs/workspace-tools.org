@@ -75,4 +75,7 @@ live-model acceptance evidence.
 #+begin_src sh
 swipl -q -p library=/path/to/prolog-rlm/prolog \
   -g "load_files(test/agentprolog_workspace_tools_test),(run_tests->halt(0);halt(1))"
+# Installed-pack alternative (omit the checkout -p library flag):
+swipl -q \
+  -g "load_files(test/agentprolog_workspace_tools_test),(run_tests->halt(0);halt(1))"
 #+end_src

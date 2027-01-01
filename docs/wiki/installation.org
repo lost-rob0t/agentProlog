@@ -28,7 +28,7 @@ This wiki describes the implementation in the documentation checkout based on =0
 - A terminal and permission to create a private session-state directory.
 - Network access for the initial Nix dependency fetch, unless the necessary inputs and builds are already cached.
 
-The packaged application supplies its own Node.js 22 and pinned Prolog runtime. A separately installed SWI-Prolog is not necessary merely to launch that package. Source development and the independent todo checker have additional requirements below.
+The packaged application supplies its own Node.js 22 and pinned Prolog runtime. A separately installed SWI-Prolog is not necessary merely to launch that package. Source development, installed-library use and the independent todo checker have additional requirements below.
 
 Do not put provider keys into a Nix expression or a Nix store path. Provider access is a separate, explicitly authorized setup step; the installation smoke test below needs no credentials.
 
@@ -113,9 +113,48 @@ The output definitions in [[file:../../flake.nix][flake.nix]] are authoritative.
 | =nix build .#session-host= | =agentprolog-session=, the lower-level protocol host |
 | =nix run .#import-skill -- INPUT OUTPUT= | Import a Markdown skill into inert native Prolog skill data |
 | =nix run .#zara-runtime -- --help= | Optional upstream Zara sidecar with the =agentprolog= profile |
-| =nix develop= | Development shell with pinned upstream runtime, Node.js and skill importer |
+| =nix develop= | Development shell with plain SWI-Prolog (pinned =prolog-rlm= pack in standard =extra-pack=), Node.js and skill importer |
 
 The raw session host is not an interactive shell. It expects the canonical JSON-line protocol; most users should launch the default app. Likewise, the Zara runtime profile is optional, not a prerequisite for terminal use.
+
+* Use Prolog-RLM as an installed SWI library
+
+The canonical library entrypoint is:
+
+#+begin_src prolog
+:- use_module(library(rlm)).
+#+end_src
+
+The flake builds its SWI-Prolog package with the pinned upstream pack in
+SWI-Prolog's standard =extra-pack= directory, so plain =swipl= finds it with no
+environment variable or wrapper:
+
+#+begin_src nix
+swiProlog = pkgs."swi-prolog".override {
+  extraPacks = [ "'file://${upstream}/share/swi-prolog/pack/prolog_rlm'" ];
+};
+#+end_src
+
+From outside the source checkout, plain =swipl= then works directly:
+
+#+begin_src sh
+swipl -q -g "use_module(library(rlm)),rlm:rlm_ready,halt"
+#+end_src
+
+The installed =session-host= and =import-skill= wrappers use plain =swipl=
+from that package; the legacy =prolog-rlm-swipl= wrapper remains a
+compatibility convenience, not the library contract. AgentProlog's own Prolog
+modules are not published as an SWI pack: the session host loads =prolog/=
+from the checkout with =-p library=.
+
+Outside Nix, install the SWI pack into SWI-Prolog's standard pack location with
+=swipl pack install= (the user pack directory) or a distro package (the system
+=extra-pack= directory), then use the same plain =swipl= command. No
+=SWIPL_PACK_PATH= is needed when the pack is installed in a standard location.
+Keep using an exact pinned runtime revision; an installed pack does not replace
+the pin check in source-checkout mode. See
+[[file:development-and-testing.org][Development and testing]] for the two
+=scripts/check.sh= modes.
 
 * Development and local checks
 
@@ -126,7 +165,7 @@ nix develop
 nix flake check
 #+end_src
 
-The flake checks include installed CLI help, native configuration/agent/skill/tool/session tests, skill import, runtime loading and the optional Zara profile descriptor. They do not make paid provider calls or prove that a generated application works in a browser.
+The flake checks include installed CLI help, native configuration/agent/skill/tool/session tests, skill import, plain-=swipl= loading of =library(rlm)= from the standard =extra-pack= location, AgentProlog module loading from the checkout library path, session-host usage and the optional Zara profile descriptor. They do not make paid provider calls or prove that a generated application works in a browser.
 
 For the broader source gate, use an existing local Prolog-RLM checkout matching the input commit in =flake.nix=:
 
@@ -143,6 +182,7 @@ For the todo HTTP checker, the Node executable must accept the stable =--permiss
 - *Nix says flakes are disabled:* enable =nix-command= and =flakes= in your Nix configuration, or pass =--extra-experimental-features 'nix-command flakes'= to Nix.
 - *Dependency fetch fails:* check access to the actual pinned input in =flake.nix=/=flake.lock=. Do not silently replace it with an unrelated runtime revision.
 - *=agentProlog= is not found:* use =nix run .#agentProlog= or the =./result/bin/agentProlog= from a successful build; =nix develop= alone is a development environment, not a profile installation.
+- *Plain =swipl= cannot find =library(rlm)=:* install the pinned pack into SWI-Prolog's standard pack directory from a distro package or =swipl pack install=; in =nix develop= the flake's overridden SWI-Prolog already includes it in =extra-pack=. Do not substitute an unrelated checkout.
 - *Running =node packages/conversation-ui/src/cli.js= asks for a host launcher:* the Nix application sets =AGENTPROLOG_SESSION=. Raw Node startup does not manufacture that bundled host. Use the packaged app, or deliberately provide a development launcher as described in [[file:scripting.org][Scripting]].
 - *Unknown option:* compare with =--help=. The CLI has no =--json= or =--headless= flag. Use the supported client/protocol APIs for automation.
 

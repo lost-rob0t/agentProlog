@@ -273,7 +273,7 @@ async function driveCli(t, scenario, steps) {
 
 test('CLI /answer menu answers the newest pending question by number', async t => {
   const run = await driveCli(t, 'menu', [
-    { send: 'go', logHas: f => f.command === 'session.turn' },
+    { send: 'go', stdout: /Which provider\?/, logHas: f => f.command === 'session.turn' },
     { send: '/answer', stdout: /answer q_follow>/ },
     { send: '1', logHas: f => f.command === 'question.answer' },
   ]);
@@ -286,7 +286,7 @@ test('CLI /answer menu answers the newest pending question by number', async t =
 
 test('CLI /answer list selects any pending question and shows answered history read-only', async t => {
   const run = await driveCli(t, 'menu', [
-    { send: 'go', logHas: f => f.command === 'session.turn' },
+    { send: 'go', stdout: /Which provider\?/, logHas: f => f.command === 'session.turn' },
     { send: '/answer list', stdout: /select> / },
     { send: '1', stdout: /answer q_main>/ },
     { send: '2', logHas: f => f.command === 'question.answer' && f.payload.question_id === 'q_main' },
@@ -307,7 +307,7 @@ test('CLI /answer list selects any pending question and shows answered history r
 
 test('CLI /approve menu submits a numbered offered decision', async t => {
   const run = await driveCli(t, 'blocked', [
-    { send: 'go', logHas: f => f.command === 'session.turn' },
+    { send: 'go', stdout: /allow_once/, logHas: f => f.command === 'session.turn' },
     { send: '/approve', stdout: /approve approval>/ },
     { send: '1', logHas: f => f.command === 'approval.decide' },
   ]);
@@ -317,7 +317,7 @@ test('CLI /approve menu submits a numbered offered decision', async t => {
 });
 
 test('CLI bare numeric input outside menus stays an ordinary objective', async t => {
-  const run = await driveCli(t, 'ack-only', [{ send: '42' }]);
+  const run = await driveCli(t, 'ack-only', [{ send: '42', logHas: f => f.command === 'session.turn' }]);
   assert.equal(run.code, 0);
   const turns = (await run.frames()).filter(f => f.command === 'session.turn');
   assert.deepEqual(turns.map(f => f.payload), [{ objective: '42' }]);
