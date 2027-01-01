@@ -236,5 +236,5 @@ system instruction appear in a projected provider request without a live call.
 - [[file:../../test/agentprolog_skills_test.pl][Inertness, policy, selection, and request-projection regression tests]].
 - [[file:../../examples/packs/coding/skills/build-todo.pl][Real native skill example]].
 - Upstream =rlm_prompt_compiler.pl= and =rlm_skill.pl= at the revision pinned in
-  [[file:../../flake.nix][flake.nix]] (=4716ba8aa0bbf3fa1b96d80e8ed8e91d99973c85=).
+  [[file:../../flake.nix][flake.nix]] (=c54fcfd2bebf1dca9a1eb95fc3afad25feed8f57=).
 - [[file:agents.org][Named agents]], [[file:scripting.org][Scripting]], [[file:Home.org][Wiki home]].

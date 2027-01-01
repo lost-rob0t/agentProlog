@@ -31,7 +31,7 @@ nix run .#agentProlog -- --help
 
 These commands may fetch/build Nix dependencies but do not themselves request a model completion. The development shell contains plain SWI-Prolog whose standard =extra-pack= directory includes the pinned =prolog-rlm= pack, Node 22, Python 3 for documentation checks, and the skill importer; it does not list the application/session launcher as additional shell packages. Plain =swipl= therefore resolves =library(rlm)= without any environment variable or source-relative =-p library= flag. AgentProlog's own Prolog modules are loaded from =prolog/= with =-p library= by the session host and checkout tests, not installed as a separate SWI pack. Python is a verification/documentation dependency, not the production agent runtime. Use the packaged application or supply a deliberately constructed local launcher for source-level CLI work.
 
-The runtime input is pinned in =flake.nix= to =4716ba8aa0bbf3fa1b96d80e8ed8e91d99973c85= at the documented source revision. Treat that file and =flake.lock= as authority if the pin changes; historical prose is not a dependency selector. Source-checkout mode of =scripts/check.sh= verifies a supplied local runtime checkout's HEAD against the exact revision in =flake.nix= before running tests. This comparison alone is not a clean-worktree check of that external checkout. Installed-library mode instead requires plain =swipl= to resolve =library(rlm)= from SWI-Prolog's standard pack location and does not claim a git-HEAD pin check.
+The runtime input is pinned in =flake.nix= to =c54fcfd2bebf1dca9a1eb95fc3afad25feed8f57= at the documented source revision. Treat that file and =flake.lock= as authority if the pin changes; historical prose is not a dependency selector. Source-checkout mode of =scripts/check.sh= verifies a supplied local runtime checkout's HEAD against the exact revision in =flake.nix= before running tests. This comparison alone is not a clean-worktree check of that external checkout. Installed-library mode instead requires plain =swipl= to resolve =library(rlm)= from SWI-Prolog's standard pack location and does not claim a git-HEAD pin check.
 
 * Nix output reference
 
@@ -48,7 +48,7 @@ Outputs are generated for =flake-utils.lib.eachDefaultSystem=. A declared output
 | =apps= | =zara-runtime= | Optional upstream runtime profile launcher |
 | =devShells= | =default= | Plain SWI-Prolog with the pinned upstream pack in standard =extra-pack=, =nodejs_22=, Python 3, importer |
 | =checks= | =conversation-cli=, =default-app= | Packaged CLI =--help= canonical UI smoke checks |
-| =checks= | =generic-native= | Seven local Prolog suites using plain =swipl= with the standard installed =prolog-rlm= pack, including documented configurations |
+| =checks= | =generic-native= | Eight local Prolog suites using plain =swipl= with the standard installed =prolog-rlm= pack, including the upstream configuration-package suite and documented configurations |
 | =checks= | =documentation= | Org links/provenance, checker unit tests, actual tutorial configuration loading through plain =swipl= without model calls |
 | =checks= | =documented-scripts= | Canonical-client scripting examples against deterministic subprocess fixtures |
 | =checks= | =native-skill-import= | Import repository Markdown skill and load it through =library(agentprolog_skills)= from the checkout library path |
@@ -80,7 +80,7 @@ bash scripts/check.sh --installed
 1. Exact runtime HEAD comparison against =flake.nix= in source-checkout mode; plain =swipl= =library(rlm),rlm:rlm_ready= preflight in installed-library mode.
 2. Org documentation link/provenance checks and Python checker unit tests.
 3. Extract the tutorial's two complete Prolog modules and load them through the actual configuration API, without provider calls (source =-p library= in checkout mode; installed pack in installed-library mode).
-4. Seven Prolog suites using the selected runtime library path (source =-p library= or installed pack).
+4. Eight Prolog suites using the selected runtime library path (source =-p library= or installed pack).
 5. =node --test test/*.test.js= for each JS package: DeepSeek Harness, Zara profile and conversation UI, including scripting examples.
 6. Conversation UI =generic.runtime.js= in actual SWI child processes using the selected runtime library; source-checkout mode also runs =native.runtime.js=, which needs the upstream source fixture.
 7. Whitespace/error checking with =git diff --check=.
@@ -113,6 +113,7 @@ For local Prolog changes, source-checkout mode uses an explicit =-p library= pat
 #+begin_src sh
 swipl -q -p library=/absolute/path/to/pinned/prolog-rlm/prolog \
   -s test/agentprolog_config_test.pl \
+  -s test/agentprolog_rlm_config_test.pl \
   -s test/agentprolog_agents_test.pl \
   -s test/agentprolog_skills_test.pl \
   -s test/agentprolog_check_tool_test.pl \
@@ -154,6 +155,7 @@ Native is not synonymous with live: a real SWI process and real filesystem can s
 | Suite | Focus |
 |-------+-------|
 | [[file:../../test/agentprolog_config_test.pl][agentprolog_config_test.pl]] | Explicit trust, layer shape/conflicts, schema and capability/budget validation |
+| [[file:../../test/agentprolog_rlm_config_test.pl][agentprolog_rlm_config_test.pl]] | Upstream =rlm_config= package load/reload/unload and provenance, hook chain ordering/rejection and named-agent registration with narrowing |
 | [[file:../../test/agentprolog_agents_test.pl][agentprolog_agents_test.pl]] | Agent inheritance/narrowing, unknown-agent rejection, local packs, operator grants and ceilings |
 | [[file:../../test/agentprolog_skills_test.pl][agentprolog_skills_test.pl]] | Inert native documents, rejecting directives/multiple terms, compiler selection, instruction/skill projection |
 | [[file:../../test/agentprolog_session_test.pl][agentprolog_session_test.pl]] | Native invocation, binding/recovery, failed hooks, RLM mode, safe error projection and failed-run usage |

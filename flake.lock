@@ -60,17 +60,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1792951141,
-        "narHash": "sha256-iSijFkhOnfvZESSZetMm0ApH5ztjf+kyy+5RGAqoRl8=",
+        "lastModified": 1798823570,
+        "narHash": "sha256-IvVHYI8pPn3xry1KqScwIO/9DlZ3TKZ4w45X+uJi1I0=",
         "owner": "lost-rob0t",
         "repo": "prolog-rlm",
-        "rev": "4716ba8aa0bbf3fa1b96d80e8ed8e91d99973c85",
+        "rev": "c54fcfd2bebf1dca9a1eb95fc3afad25feed8f57",
         "type": "github"
       },
       "original": {
         "owner": "lost-rob0t",
         "repo": "prolog-rlm",
-        "rev": "4716ba8aa0bbf3fa1b96d80e8ed8e91d99973c85",
+        "rev": "c54fcfd2bebf1dca9a1eb95fc3afad25feed8f57",
         "type": "github"
       }
     },

@@ -17,3 +17,11 @@ configuration_source(native_skills_and_projection,
     '511a154e19847c78ab5e1aca32f3c2fad86edb37',
     ['prolog/agentprolog_skills.pl','prolog/agentprolog_prompt.pl',
      'test/agentprolog_skills_test.pl', 'test/agentprolog_session_test.pl']).
+configuration_source(rlm_config_packages,
+    'c54fcfd2bebf1dca9a1eb95fc3afad25feed8f57',
+    ['prolog/agentprolog_config.pl','test/agentprolog_rlm_config_test.pl',
+     'docs/adr/0004-prolog-rlm-config-packages.md']).
+configuration_package(agentprolog_source_Module,
+    'One upstream rlm_config package per admitted source; loader registers agentprolog:* settings, ordered hooks and named agents with package provenance').
+configuration_invariant(upstream_config,
+    'rlm_config package entries roll back on failed downstream validation; grants/budgets/schemas/session identity remain downstream').

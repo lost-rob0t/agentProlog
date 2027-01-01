@@ -1,7 +1,7 @@
 {
   "runtime": {
     "repository": "lost-rob0t/prolog-rlm",
-    "commit": "4716ba8aa0bbf3fa1b96d80e8ed8e91d99973c85"
+    "commit": "c54fcfd2bebf1dca9a1eb95fc3afad25feed8f57"
   },
   "downstream": {
     "repository": "lost-rob0t/starintel-gpt-auto-dig",
