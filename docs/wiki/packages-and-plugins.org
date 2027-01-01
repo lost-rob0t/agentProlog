@@ -208,9 +208,12 @@ not expand, the merged parent capability set and budget.
 | Native skill identity | =duplicate_skill= (or compiler duplicate error) |
 
 Module/source association is retained in process-local =known_source/2= even
-after some failures. Reusing the same module name at another path is not an
-extension override mechanism. Give each executable source a distinct module
-name and restart the sidecar intentionally when changing project composition.
+after failures and across whole-load rollback and reload resets. Reusing the
+same module name at another path is not an extension override mechanism: the
+same path may be reloaded after unload, but a different path claiming that
+module name fails with =module_conflict/3=. Give each executable source a
+distinct module name and restart the sidecar intentionally when changing
+project composition.
 
 =Config.sources= records executable configuration sources, local pack metadata,
 an operator config file when used, and selected native skill-file paths. The

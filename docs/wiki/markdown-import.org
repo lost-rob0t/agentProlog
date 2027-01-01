@@ -264,6 +264,6 @@ changing source/configuration identity can produce a configuration mismatch.
 - [[file:../../flake.nix][Packaged import command and native-skill-import check]].
 - Source-package bounds, frontmatter rules, and confinement are implemented in
   upstream =prolog/rlm_skill.pl= at the revision pinned by =flake.nix=
-  (=4716ba8aa0bbf3fa1b96d80e8ed8e91d99973c85=); compiler IR behavior lives in
+  (=c54fcfd2bebf1dca9a1eb95fc3afad25feed8f57=); compiler IR behavior lives in
   upstream =prolog/rlm_prompt_compiler.pl=.
 - [[file:skills.org][Skills]], [[file:packages-and-plugins.org][Packages and plugins]], [[file:Home.org][Wiki home]].

@@ -5,9 +5,8 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
     prolog-rlm = {
-      # Coordinated integration candidate: canonical UI v1, validated snapshots,
-      # supported MCP execution APIs and the upstream Z.AI coding provider.
-      url = "github:lost-rob0t/prolog-rlm/4716ba8aa0bbf3fa1b96d80e8ed8e91d99973c85";
+      # Pinned runtime with the upstream trusted configuration-package API (rlm_config).
+      url = "github:lost-rob0t/prolog-rlm/c54fcfd2bebf1dca9a1eb95fc3afad25feed8f57";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -86,6 +85,7 @@
           cd "$TMPDIR/outside-source"
           swipl -q \
             -s ${self}/test/agentprolog_config_test.pl \
+            -s ${self}/test/agentprolog_rlm_config_test.pl \
             -s ${self}/test/agentprolog_agents_test.pl \
             -s ${self}/test/agentprolog_skills_test.pl \
             -s ${self}/test/agentprolog_check_tool_test.pl \

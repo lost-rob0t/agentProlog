@@ -45,6 +45,7 @@ jobs:
         run: |
           swipl -q -p library="$GITHUB_WORKSPACE/.runtime/prolog" \
             -s test/agentprolog_config_test.pl \
+            -s test/agentprolog_rlm_config_test.pl \
             -s test/agentprolog_agents_test.pl \
             -s test/agentprolog_skills_test.pl \
             -s test/agentprolog_check_tool_test.pl \

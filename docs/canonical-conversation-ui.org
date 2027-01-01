@@ -89,9 +89,10 @@ stripped before display.
 * Contracts and pins
 
 The protocol remains =prolog_agent_ui_v1=. Runtime pin
-=4716ba8aa0bbf3fa1b96d80e8ed8e91d99973c85= is the coordinated integration
-candidate containing snapshot/schema validation, supported MCP execution APIs
-and the Z.AI coding provider. The generic native host consumes public runtime
+=c54fcfd2bebf1dca9a1eb95fc3afad25feed8f57= is the coordinated integration
+candidate containing snapshot/schema validation, supported MCP execution APIs,
+the Z.AI coding provider and the upstream =rlm_config= configuration-package
+API. The generic native host consumes public runtime
 APIs; protocol identity remains unchanged.
 
 Downstream integration tests use an explicitly pinned external synthetic
@@ -119,11 +120,11 @@ See [[file:wiki/Home.org][the current wiki]] and [[file:todo-app-acceptance.org]
 The original private cross-repository dependency failure was confirmed against
 correct URLs and existing commits. The user made Prolog-RLM public, and the
 retry at AgentProlog =071e17f…= fetched it successfully. Nix flake checks, default
-package build/smoke and all 40 native config/host/filesystem tests passed on
+package build/smoke and all then-current native config/host/filesystem tests passed on
 GitHub. No credentials or visibility settings were changed by this work.
 
-At implementation head =fd6b512…=, Nix CI, all 26 JavaScript tests, 40 native
-tests, four official fixture tests and installed CLI checks passed. Generic E2E
+At historical implementation head =fd6b512…=, Nix CI, the then-current JavaScript
+and native test suites, four official fixture tests and installed CLI checks passed. Generic E2E
 passed 9/11 on both hosted and local SWI 9.0.4. Both cancellation tests passed
 after cleanup ordering was repaired; the two mutation-approval gates still fail.
 The newer coordinated runtime candidate is being checked separately and does
@@ -144,7 +145,7 @@ I/O with actual native tools and processes, separate from real-model acceptance.
 This product continuation bridge is for =direct= execution. Typed-plan tool
 approvals under =mode:rlm= are not wired into the same UI suspended-cursor path.
 
-Runtime =4716ba8aa0bbf3fa1b96d80e8ed8e91d99973c85= supplies native
+Runtime =c54fcfd2bebf1dca9a1eb95fc3afad25feed8f57= supplies native
 suspension and resume. The host retains the registry and effect store while
 waiting for a decision, resolves it through canonical authority, awaits the
 resolution and resumes the native cursor. It does not repeat model/tool calls

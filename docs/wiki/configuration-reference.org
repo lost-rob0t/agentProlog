@@ -19,6 +19,8 @@
 
 AgentProlog loads executable Prolog configuration, not a sandboxed settings language. Only an operator may authorize a configuration file, plugin, local package or project file. Capability checks constrain native runtime operations; they do not constrain arbitrary Prolog directives or predicates in trusted code.
 
+Configuration packages are registered through the upstream Prolog-RLM =rlm_config= API (pinned in [[file:../../flake.nix][flake.nix]]; see its =docs/config-packages.md=): every explicitly trusted source becomes a named package =agentprolog_source_<Module>= whose loader applies ordinary settings with =config_set/3=, trusted hooks with =config_add_hook/4=, and named agent definitions with =config_define_agent/3=. Settings and named-agent entries carry =package(...)= provenance in =config_snapshot/1=, while final effective hooks are registered once as host-origin entries after merge (so later-layer replacement holds); =agentprolog:tools= and other settings keys are provenance-only registrations, not a second authority—the effective runtime =Config= remains authoritative, package load is explicit and idempotent, and unload or a failed load rolls back that package's entries. =rlm_config= never grants capabilities or authority; AgentProlog still enforces source trust, precedence, ceilings, schemas, skills and session identity below, and configuration files are never discovered from ambient directories or model/wire data. Operators do not write package declarations by hand: the existing =agentprolog_config/1= and =agentprolog_options/1= entrypoints remain the supported interface.
+
 | Entry point | Role | How loaded |
 |-------------+------+------------|
 | =agentprolog_options/1= | Operator policy: trusted sources, grants, ceilings and agent selection | =--config FILE= |
@@ -169,7 +171,7 @@ hooks:_{validate_artifact:my_product:validate}
 
 After a successful canonical text result, the host invokes =call(Hook, Result, Decision)=. Return =complete(Artifact)= or =approval(Artifact)=, with a JSON-compatible artifact dict. Failure, exception or an unusable decision fails the run. The default is =complete(_{text:Text})=.
 
-Artifact review is distinct from native per-tool effect approval. Accepting an artifact does not publish or deploy it: the host reports =published:false=. Hooks are trusted policy, not model-selected callables. An empty later hooks dict does not remove an existing hook.
+Artifact review is distinct from native per-tool effect approval. Accepting an artifact does not publish or deploy it: the host reports =published:false=. Hooks are trusted policy, not model-selected callables. An empty later hooks dict does not remove an existing hook. The final effective hook is registered once with the upstream =rlm_config= hook API (host origin) after merge, so later-source replacement wins; artifact hook failure or a configured hook with no registered handler fails the run closed with =artifact_hook_failed=.
 
 * Paths, packages and state identity
 

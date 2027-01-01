@@ -173,7 +173,7 @@ For the broader source gate, use an existing local Prolog-RLM checkout matching 
 bash scripts/check.sh /absolute/path/to/pinned/prolog-rlm
 #+end_src
 
-This script requires =swipl=, =node= and =python3= on =PATH=. It checks the runtime checkout's HEAD against the flake pin, validates Org links/provenance and the tutorial's configuration modules, runs seven native suites (including the documented configuration cookbook), JavaScript unit suites and generic/native integration tests, then checks whitespace. An arbitrary newer Prolog-RLM checkout is not a substitute for the pinned input. These commands do not contact a model provider.
+This script requires =swipl=, =node= and =python3= on =PATH=. It checks the runtime checkout's HEAD against the flake pin, validates Org links/provenance and the tutorial's configuration modules, runs eight native suites (including the upstream =rlm_config= configuration-package suite and the documented configuration cookbook), JavaScript unit suites and generic/native integration tests, then checks whitespace. An arbitrary newer Prolog-RLM checkout is not a substitute for the pinned input. These commands do not contact a model provider.
 
 For the todo HTTP checker, the Node executable must accept the stable =--permission= flag and the filesystem permission options used by [[file:../../packages/conversation-ui/test/todo-app-proof.js][todo-app-proof.js]]. A generic statement that Node is installed is insufficient if an older Node minor rejects that flag. See [[file:development-and-testing.org][Development and testing]].
 

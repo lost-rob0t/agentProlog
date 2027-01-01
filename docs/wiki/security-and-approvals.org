@@ -27,7 +27,7 @@ only sends commands and projects canonical state.
 
 This page describes the implementation at AgentProlog =0512eb8=. Runtime authority
 is pinned by [[file:../../flake.nix][flake.nix]] and [[file:../../flake.lock][flake.lock]]
-to =4716ba8aa0bbf3fa1b96d80e8ed8e91d99973c85=. Deterministic test coverage is not
+to =c54fcfd2bebf1dca9a1eb95fc3afad25feed8f57=. Deterministic test coverage is not
 a claim that every browser, production deployment or remote-provider gate passed.
 
 * Executable configuration versus inert skills
@@ -143,7 +143,7 @@ write approvals, and do not bypass native authority to compensate.
 Sources: [[file:../../prolog/agentprolog_session.pl][host approval handling]],
 [[file:../../packages/conversation-ui/src/client.js][pending-choice checks]],
 [[file:../../test/agentprolog_workspace_tools_test.pl][native authority tests]],
-[[https://github.com/lost-rob0t/prolog-rlm/blob/4716ba8aa0bbf3fa1b96d80e8ed8e91d99973c85/prolog/rlm_authority.pl][pinned upstream authority implementation]].
+[[https://github.com/lost-rob0t/prolog-rlm/blob/c54fcfd2bebf1dca9a1eb95fc3afad25feed8f57/prolog/rlm_authority.pl][pinned upstream authority implementation]].
 
 * Workspace confinement and content preconditions
 

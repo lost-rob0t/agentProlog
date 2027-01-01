@@ -42,7 +42,7 @@ git -C "$PROLOG_RLM_SOURCE" rev-parse HEAD
 #+end_src
 
 At the documented base, the runtime pin is
-=4716ba8aa0bbf3fa1b96d80e8ed8e91d99973c85=. Repository pin files, not an older
+=c54fcfd2bebf1dca9a1eb95fc3afad25feed8f57=. Repository pin files, not an older
 status paragraph, are authoritative. The deterministic gate below verifies the
 local runtime HEAD against =flake.nix= before running tests:
 
@@ -165,7 +165,7 @@ native resume/provider constructor is unavailable; copied docs mention another p
 Diagnostic:
 #+begin_src sh
 git -C "$PROLOG_RLM_SOURCE" rev-parse HEAD
-rg -n 'prolog-rlm/|4716ba8|commit|rev' flake.nix flake.lock packages/conversation-ui/test/integration-pins.json
+rg -n 'prolog-rlm/|c54fcfd|commit|rev' flake.nix flake.lock packages/conversation-ui/test/integration-pins.json
 #+end_src
 
 Fix: use the repository-pinned runtime checkout or the packaged Nix closure.

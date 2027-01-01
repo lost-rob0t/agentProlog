@@ -1,11 +1,27 @@
 :- module(agentprolog_config,
-          [load_configuration/3, default_configuration/1, register_config_tools/2]).
+          [ load_configuration/3, default_configuration/1, register_config_tools/2,
+            run_config_hook/3, artifact_hook/3,
+            config_package_status/2, config_package_source/3 ]).
 
 /** <module> Explicitly trusted Prolog configuration for a generic agent host.
 
 This is a loader, not a sandbox: a consulted plugin can execute arbitrary Prolog.
 The host must obtain operator trust before supplying plugin/1 or trusted_project.
 Use one sidecar process per project. Model output must never supply these options.
+
+AgentProlog adopts the upstream `rlm_config` trusted configuration package
+layer. Each explicitly trusted source becomes one named upstream configuration
+package `agentprolog_source_<Module>` with provenance
+package(agentprolog_source_<Module>): its package loader registers ordinary
+settings through `config_set/3`, trusted hooks through `config_add_hook/4`, and
+named agent definitions through `config_define_agent/3`. After every source
+layers are merged and the named agent is selected, AgentProlog reconciles the
+upstream hook registry with the final effective hook map: same-name hooks
+follow downstream "later layer replaces earlier hook" semantics, so each final
+hook has exactly one handler (the effective closure) registered through
+`config_add_hook/4` and executed through `config_run_hooks/3`. AgentProlog
+keeps source trust, precedence, capability and budget ceilings, schema/tool
+validation, module isolation, session identity and unload behavior downstream.
 */
 :- use_module(library(lists)).
 :- use_module(library(apply)).
@@ -15,8 +31,19 @@ Use one sidecar process per project. Model output must never supply these option
 :- use_module(library(solution_sequences)).
 :- use_module(library(prolog_pack)).
 :- use_module(library(rlm_tool)).
+:- use_module(library(rlm_config)).
+:- use_module(library(rlm_closed_data), [closed_data_normalize/2]).
 :- use_module('./agentprolog_skills').
 :- dynamic known_source/2.
+:- dynamic package_layer/2.
+:- dynamic package_registered/1.
+
+% AgentProlog registers each admitted source as an explicit upstream
+% rlm_config package through the upstream multifile declaration predicate.
+:- multifile rlm_config:config_package/2.
+rlm_config:config_package(Package, agentprolog_config:package_loader(Package)) :-
+    nonvar(Package),
+    agentprolog_config:package_registered(Package).
 
 default_configuration(config{
     profile:generic, mode:direct, tools:[], capabilities:[], runtime_options:[],
@@ -52,15 +79,40 @@ load_configuration(Project0, Options0, Config) :-
     option(budget_limits(Limits0), Options, _{}),
     budget_merge(OperatorCeiling, Limits0, OperatorCeiling, Ceiling),
     put_dict(budget, Default, Ceiling, Base),
-    foldl(load_layer(Allowed, Ceiling), Sources, Base, Config0),
-    findall(Manifest,(member(package(P),Options),package_manifest(P,Manifest)),Manifests),
-    append([Sources,Manifests,OperatorSources],AllSources),
-    put_dict(_{project:Project, sources:AllSources}, Config0, Config1),
-    option(agent(Name),Options,Config1.default_agent),
-    select_agent(Name,Allowed,Config1,Selected),
-    load_skill_units(Selected.skill_files,_),
-    append(Selected.sources,Selected.skill_files,BoundSources),
-    put_dict(sources,Selected,BoundSources,Config).
+    reset_config_packages,
+    catch(
+      ( foldl(load_layer(Allowed, Ceiling), Sources, Base, Config0),
+        findall(Manifest,(member(package(P),Options),package_manifest(P,Manifest)),Manifests),
+        append([Sources,Manifests,OperatorSources],AllSources),
+        put_dict(_{project:Project, sources:AllSources}, Config0, Config1),
+        option(agent(Name),Options,Config1.default_agent),
+        select_agent(Name,Allowed,Config1,Selected),
+        load_skill_units(Selected.skill_files,_),
+        append(Selected.sources,Selected.skill_files,BoundSources),
+        put_dict(sources,Selected,BoundSources,Config),
+        sync_effective_hooks_safe(Config)
+      ), Error,
+      ( rollback_load(Options),
+        throw(Error) )).
+
+sync_effective_hooks_safe(Config) :-
+    catch(sync_effective_hooks(Config), Error,
+          ( remove_all_managed_hooks, throw(Error) )).
+
+% Whole-load rollback: after a failed source or selected-agent validation,
+% remove every upstream package/settings/hooks/agents entry, package scopes,
+% and unload every module consulted during this failed attempt. Process-local
+% module/source associations in known_source/2 are retained as a security
+% invariant: a module name seen at one path cannot later be bound to another.
+% Arbitrary initialization side effects cannot be undone; the host still
+% restarts after a load failure.
+rollback_load(Options) :-
+    catch(rlm_config:config_reset, _, true),
+    retractall(package_registered(_)),
+    retractall(package_layer(_, _)),
+    forall(known_source(_, Path), catch(unload_file(Path), _, true)),
+    forall(member(config_file(Path), Options),
+           ( catch(unload_file(Path), _, true) )).
 
 expand_operator_options(Options0,Options,Sources) :-
     must_be(list,Options0),
@@ -112,9 +164,28 @@ unique_options(Options) :-
 source_path(Path0, Path) :-
     absolute_file_name(Path0, Path, [access(read), file_type(prolog), file_errors(error)]).
 
+% Package identity is derived from the declared module, which is already
+% unique per source.
+reset_config_packages :-
+    % Start from a clean upstream configuration runtime so entries from an
+    % earlier load cannot leak into this effective configuration. Previously
+    % consulted package modules are unloaded so the same source path is
+    % re-read from disk with corrections and fresh package declarations.
+    % Module/source associations in known_source/2 are process-lifetime
+    % security state and are never erased here or by whole-load rollback:
+    % reusing a module name at a different path remains rejected.
+    catch(rlm_config:config_reset, _, true),
+    retractall(package_registered(_)),
+    retractall(package_layer(_, _)),
+    findall(Path, known_source(_, Path), Paths),
+    forall(member(Path, Paths),
+           ( catch(unload_file(Path), _, true) )).
+
 load_layer(Allowed, Ceiling, Path, Base, Config) :-
     source_module(Path, Module),
     admit_module(Path,Module),
+    package_name(Module, Package),
+    retractall(package_layer(Package, _)),
     catch(( load_files(Path, [imports([]), silent(true)]),
             (current_predicate(Module:agentprolog_config/1) -> true
             ; throw(error(agentprolog_config(missing_config_predicate(Module)), _))),
@@ -122,19 +193,176 @@ load_layer(Allowed, Ceiling, Path, Base, Config) :-
             (Cs = [Layer] -> true ; throw(error(agentprolog_config(non_unique_configuration(Path)), _))),
             validate_layer(Layer),
             resolve_skill_paths(Path,Layer,Resolved),
+            validate_layer(Resolved),
+            % The package layer registered on rlm_config carries a closed,
+            % normalized copy of the resolved layer for upstream provenance.
+            normalize_layer(Resolved, Normalized),
+            assertz(package_layer(Package, Normalized)),
+            assertz(package_registered(Package)),
+            rlm_config:config_load_package(Package, Outcome),
+            package_load_result(Path, Outcome),
             merge_layer(Base, Resolved, Allowed, Ceiling, Config)
           ), Error,
-          (unload_file(Path), throw(Error))).
+          ( rollback_load_layer(Package, Module, Path), throw(Error))).
+
+rollback_load_layer(Package, _Module, Path) :-
+    catch(rlm_config:config_unload_package(Package, _), _, true),
+    retractall(package_layer(Package, _)),
+    retractall(package_registered(Package)),
+    % known_source/2 is retained: same-path reload is allowed after unload,
+    % different-path module reuse remains rejected.
+    catch(unload_file(Path), _, true).
+
+% Upstream package load/reuse/failure semantics decide whether a package is
+% active. AgentProlog fails closed on any upstream config_error and keeps the
+% structured cause in the downstream error wrapper.
+package_load_result(_Path, ok(Load)) :- !,
+    get_dict(status, Load, Status), memberchk(Status, [loaded, reused]).
+package_load_result(Path, error(Error)) :-
+    ( is_dict(Error), get_dict(kind, Error, Kind) -> Detail = Kind ; Detail = Error ),
+    throw(error(agentprolog_config(package_load_failed(Path, Detail)), _)).
+package_load_result(Path, Outcome) :-
+    throw(error(agentprolog_config(package_load_failed(Path, Outcome)), _)).
+
+% The trusted package loader registers one validated source layer on the
+% upstream rlm_config API: settings through config_set/3 and named agents
+% through config_define_agent/3. Upstream provenance for every entry is
+% package(agentprolog_source_<Module>). Hooks are registered once the final
+% effective hook map is known, so same-name hook replacement semantics match
+% downstream merge_layer and each hook has exactly one handler per process.
+package_loader(Package, Outcome) :-
+    ( package_layer(Package, Layer)
+    -> catch(( register_layer_settings(Package, Layer),
+                register_layer_agents(Package, Layer),
+                Outcome = ok(config_layer{package:Package, registered:true})
+              ), Error,
+              package_error(Error, Outcome))
+    ; Outcome = error(package_not_prepared(Package))
+    ).
+
+
+package_error(error(agentprolog_config(Code), _), error(Code)) :- !.
+package_error(Error, error(Error)).
+
+normalize_layer(Layer, Normalized) :-
+    closed_data_normalize(Layer, Normalized).
+
+% Ordinary settings are provenance/registration records on rlm_config. The
+% effective runtime Config (including its downstream enforced tools and
+% capabilities) remains the sole authority; AgentProlog never reads tools,
+% capabilities or budgets back from rlm_config:config_get/2.
+register_layer_settings(_Package, Layer) :-
+    dict_pairs(Layer, _, Pairs),
+    findall(Key-Value, (setting_key(Key), member(Key-Value, Pairs)), Settings),
+    forall(member(Key-Value, Settings),
+           ( closed_data_normalize(Value, Closed),
+             rlm_config:config_set(agentprolog:Key, Closed, ok(_)) )).
+
+setting_key(Key) :-
+    memberchk(Key, [profile, mode, tools, capabilities, runtime_options,
+                    budget, default_agent, skill_files, selected_skills]).
+
+register_layer_agents(_Package, Layer) :-
+    ( get_dict(agents, Layer, Agents) -> true ; Agents = _{} ),
+    dict_pairs(Agents, _, Pairs),
+    forall(member(Name-Value, Pairs),
+           ( rlm_config:config_define_agent(Name, Value, Outcome),
+             ( Outcome = ok(_) -> true
+             ; throw(error(agentprolog_config(configure_failed(Outcome)), _)) )
+           )).
+
+% Reconcile the upstream ordered hook registry with the final effective hook
+% map after merge_layer has applied later-source-wins replacement and after
+% named-agent selection. All previously registered AgentProlog-managed hook
+% handlers are removed first. Each final effective hook then has exactly one
+% handler registered through config_add_hook/4 with host origin; the effective
+% runtime Config and its hook closures remain the sole authority. Package
+% settings/agents retain package(...) provenance; hook entries are host-scoped
+% because a hook may be replaced or introduced by named-agent selection after
+% the source layers merged.
+% Failure rolls the load back through load_configuration.
+sync_effective_hooks(Config) :-
+    ( get_dict(hooks, Config, Effective) -> true ; Effective = _{} ),
+    dict_pairs(Effective, _, EffectivePairs),
+    remove_all_managed_hooks,
+    forall(member(Hook-Closure, EffectivePairs),
+      ( hook_priority(Hook, Priority),
+        hook_handler(Hook, Closure, Handler),
+        rlm_config:config_add_hook(Hook, Handler, [priority(Priority)], Outcome),
+        ( Outcome = ok(_) -> true
+        ;   remove_all_managed_hooks,
+            throw(error(agentprolog_config(configure_failed(Outcome)), _)) )
+      )).
+
+remove_all_managed_hooks :-
+    forall((rlm_config:config_snapshot(Snapshot),
+            member(config_hook_entry{hook:Hook,
+                                     handler:Handler,
+                                     origin:_},
+                   Snapshot.hooks),
+            managed_hook_handler(Handler)),
+           ( catch(rlm_config:config_remove_hook(Hook, Handler, _), _, true) )).
+
+managed_hook_handler(agentprolog_config:package_artifact_hook(_)).
+managed_hook_handler(agentprolog_config:package_value_hook(_)).
+
+hook_priority(_, 100).
+
+% Upstream hook handler ABI is call(Handler, Input, Outcome) -> ok(Next) | error(Error).
+% Artifact validation keeps its downstream complete/1 or approval/1 decision
+% contract by returning that decision as ok(Decision). A failing artifact
+% closure yields error(artifact_hook_failed) (upstream wraps it as a structured
+% hook_rejected config_error) instead of a throwing handler.
+hook_handler(validate_artifact, Closure,
+             agentprolog_config:package_artifact_hook(Closure)) :- !.
+hook_handler(_, Closure, agentprolog_config:package_value_hook(Closure)).
+
+package_artifact_hook(Closure, Result, Outcome) :-
+    ( call(Closure, Result, Decision)
+    -> Outcome = ok(Decision)
+    ; Outcome = error(artifact_hook_failed)
+    ).
+package_value_hook(Closure, Input, Outcome) :-
+    call(Closure, Input, Outcome).
 
 admit_module(Path,Module) :-
-    ((module_property(Module, file(Existing));known_source(Module,Existing)), Existing \== Path
-    -> throw(error(agentprolog_config(module_conflict(Module, Existing, Path)), _))
-    ; true),
-    (current_module(Module), \+ module_property(Module, file(Path)), \+ known_source(Module,Path)
-    -> throw(error(agentprolog_config(reserved_module(Module)), _)) ; true),
+    ( known_source(Module, Existing) ->
+        ( Existing \== Path
+        -> throw(error(agentprolog_config(module_conflict(Module, Existing, Path)), _))
+        ; true )
+    ; ( module_property(Module, file(Existing)) -> true ; Existing = none ),
+      ( Existing \== none, Existing \== Path,
+        ( Existing == user -> false ; module_has_user_pred(Module) )
+      -> throw(error(agentprolog_config(module_conflict(Module, Existing, Path)), _))
+      ; true ),
+      ( current_module(Module), Module \== user, \+ module_property(Module, file(Path)),
+        module_has_user_pred(Module)
+      -> throw(error(agentprolog_config(reserved_module(Module)), _)) ; true )
+    ),
     (known_source(Module,Path) -> true ; assertz(known_source(Module,Path))).
 
-% Reading the module declaration does not execute its directives.
+% True when Module defines at least one non-module-internal predicate. A
+% module shell left behind by unload_file/1 (no user predicates) is reusable;
+% any live module is reserved/owned, preserving module isolation.
+module_has_user_pred(Module) :-
+    current_predicate(Module:Pred),
+    functor(Pred, Name, Arity),
+    defined_procedure(Module, Name, Arity),
+    \+ reserved_module_predicate(Name, Arity).
+
+defined_procedure(Module, Name, Arity) :-
+    functor(Head, Name, Arity),
+    predicate_property(Module:Head, defined).
+
+reserved_module_predicate(module, _).
+reserved_module_predicate((/), 2).
+reserved_module_predicate('$export', _).
+reserved_module_predicate('$import', _).
+reserved_module_predicate('$module', _).
+
+package_name(Module, Package) :-
+    atom_concat(agentprolog_source_, Module, Package).
+
 source_module(Path, Module) :- source_module(Path,agentprolog_config,Module).
 source_module(Path, Predicate, Module) :-
     setup_call_cleanup(open(Path, read, Stream, [encoding(utf8)]),
@@ -280,3 +508,45 @@ register_config_tools(Config, Registry) :-
     forall(member(tool(Schema,Handler), Config.tools),
       (tool_register(Registry, Schema, Handler, Outcome),
        (Outcome = ok(_) -> true ; throw(error(agentprolog_config(tool_registration_failed(Outcome)), _))))).
+
+% Introspection over the upstream configuration packages for this process.
+% status returns the upstream load record only for a registered (admitted)
+% source package; an unknown/unadmitted package fails rather than reporting.
+config_package_status(Package, Load) :-
+    package_registered(Package),
+    rlm_config:config_package_loaded(Package, Load).
+config_package_source(Package, Path, Module) :-
+    atom_concat(agentprolog_source_, Module, Package),
+    package_registered(Package),
+    known_source(Module, Path).
+
+% Generic trusted hook dispatch: runs the registered upstream hook chain for
+% Hook. Fails when no handler is registered; a rejected/failed/exception hook
+% surfaces as error(agentprolog_config(hook_failed(ConfigError))).
+run_config_hook(Hook, Input, Result) :-
+    rlm_config:config_hooks(Hook, Handlers),
+    Handlers \== [],
+    rlm_config:config_run_hooks(Hook, Input, Outcome),
+    ( Outcome = ok(Result) -> true
+    ; Outcome = error(Error), throw(error(agentprolog_config(hook_failed(Error)), _))
+    ).
+
+% Artifact validation dispatch for a completed native result. When the
+% effective configuration declares validate_artifact, AgentProlog runs the
+% single upstream-registered handler for it through rlm_config:config_run_hooks/3.
+% The handler returns ok(complete(Artifact)) or ok(approval(Artifact)) per the
+% existing artifact hook contract; handler failure/rejection surfaces as
+% error(agentprolog_config(artifact_hook_failed(ConfigError))). With no hook
+% configured, the result completes as complete(_{text:Text}).
+artifact_hook(Config, Result, Decision) :-
+    ( get_dict(hooks, Config, Hooks),
+      get_dict(validate_artifact, Hooks, _Closure)
+    -> (   rlm_config:config_hooks(validate_artifact, [_|_])
+       ->  rlm_config:config_run_hooks(validate_artifact, Result, HookOutcome),
+           ( HookOutcome = ok(Decision) -> true
+           ; HookOutcome = error(Error),
+             throw(error(agentprolog_config(artifact_hook_failed(Error)), _)) )
+       ;   throw(error(agentprolog_config(artifact_hook_failed(no_handler_registered)), _))
+       )
+    ; Decision = complete(_{text:Result.value})
+    ).

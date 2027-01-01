@@ -319,7 +319,7 @@ complete(Run, Outcome) :-
           (get_dict(usage,Result,Usage) -> event(agent_event(usage,Usage)) ; true),
           provider_route(Result),
           executor(Config),
-          (get_dict(validate_artifact,Config.hooks,Hook) -> call(Hook,Result,Decision) ; Decision=complete(_{text:Text})),
+          agentprolog_config:artifact_hook(Config,Result,Decision),
           complete_decision(Run, Decision)
         ; failed_usage(Outcome),safe_failure(Outcome,Failure), finish(Failure))
     ; true).

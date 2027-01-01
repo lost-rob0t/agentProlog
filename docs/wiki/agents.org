@@ -147,6 +147,8 @@ An interrupted run is not silently continued by a new agent. See [[file:sessions
 
 * Validation boundaries
 
+When a trusted source is loaded, each of its named agent definitions is also registered with the upstream =rlm_config= API through =config_define_agent/3= under the source's package provenance; inspect them with =rlm_config:config_agents/1= or =rlm_config:config_agent/2=. The effective =Config.agents= dictionary and selection rules documented here remain the authority: upstream mechanics never selects an agent or widens capabilities/budgets.
+
 All agent dicts receive structural validation, including allowed keys, runtime-option shape, duplicate capabilities and prohibition of nested agent configuration. Capability-subset checks, actual budget merging, cross-parent tool-name collisions and resulting skill-file loading apply when that agent is selected. A successful load with =--agent builder= does not prove every unselected profile is operational. Validate each advertised agent separately before relying on it.
 
 Important failures include =unknown_agent(Name)=, =duplicate_agent(Name)=, =nested_agent_configuration(Name)=, =agent_capability_expansion(Cap)=, =invalid_budget(Key,Value)= and =duplicate_tool_name=. Correct configuration and restart the host; do not relax grants to hide an error.

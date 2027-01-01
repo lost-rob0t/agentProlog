@@ -41,6 +41,7 @@ python3 -B -m unittest discover -s test -p 'test_documentation.py'
 python3 -B scripts/check-tutorial.py "${tutorial_args[@]}"
 swipl -q "${swipl_args[@]}" \
   -s test/agentprolog_config_test.pl \
+  -s test/agentprolog_rlm_config_test.pl \
   -s test/agentprolog_agents_test.pl \
   -s test/agentprolog_skills_test.pl \
   -s test/agentprolog_check_tool_test.pl \
