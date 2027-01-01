@@ -1,0 +1,708 @@
+:PROPERTIES:
+:ID: 5f2c8d1e-7a4b-4c9e-b3d6-1a2e3f4c5b6d
+:END:
+#+TITLE: Git and Forgejo experts and tool packs
+#+CREATED: [2027-01-01 Fri 14:30]
+#+LAST_MODIFIED: [2027-01-01 Fri 14:30]
+#+ROAM_SCHEMA: org-roam-meta/v1
+#+ROAM_KIND: documentation
+#+ROAM_VISIBILITY: private
+#+CENSOR_PROFILE: strict
+#+SOURCE: prolog-rlm/main@86b196f; AgentProlog worktree feat/git-forge-experts; OpenCode session design review
+#+AI_GENERATED: t
+#+AI_TAG: ai_4f7c9a2e1b6d8e30
+#+FILETAGS: :ai:ai_4f7c9a2e1b6d8e30:agentprolog:git:forgejo:experts:design:
+
+* Implementation plan and slice order
+
+This page is the durable design for the non-descriptor Git expert, Forgejo
+first forge delegation, and Git/Forgejo read/write tool packs owned by
+AgentProlog. The detailed design sections follow.
+
+** Ownership and worktrees
+
+- Product implementation work happens in
+  =~/git/worktrees/agentprolog-feat-git-forge-experts= on branch
+  =feat/git-forge-experts=, created from AgentProlog =origin/main= at
+  =ecaa893f83=.
+- Runtime write-recovery work happens in
+  =~/git/worktrees/prolog-rlm-feat-rlm-tool-effect-recovery= on branch
+  =feat/rlm-tool-effect-recovery=, created from prolog-rlm =origin/main= at
+  =86b196f=.
+- Reference only: the unmerged old branch =feat/prolog-rlm-tools-package=
+  contributes argv/confinement and Forgejo HTTP plumbing but must not be
+  merged as-is; its filesystem tools, GitHub pack, default skills, and JS
+  proxy are superseded or deferred.
+
+** Folder scaffold
+
+#+begin_example
+prolog/
+  psl_git_expert.pl            # pure brain: operations, effects, preconditions,
+                               # authority advice, verification, classify/diagnose/plan/explain
+  psl_forge_expert.pl          # provider-neutral forge ABI, resolution rules, outcome mapping
+  psl_forgejo_expert.pl        # pure Forgejo provider knowledge and remote-match
+  psl_observations.pl          # closed observation constructors/normalizers; no persistence
+  psl_git_expert_host.pl       # rlm_expert contract registration and thin handler
+  psl_forge_expert_host.pl     # forge contract registration and delegation adapter
+  psl_git_config.pl            # trusted workspace root, git binary, bounds
+  psl_git_runtime.pl           # fixed argv builder, confinement, bounded git process adapter
+  psl_git_read_tools.pl        # pack psl_git_read (category git, effect read)
+  psl_git_write_tools.pl       # pack psl_git_write (write/repository_mutation/network_write)
+  psl_forgejo_config.pl        # endpoint id, credential env-name/ref validation
+  psl_forgejo_client.pl        # HTTP/auth adapter, bounded JSON, redaction
+  psl_forgejo_read_tools.pl    # pack psl_forgejo_read (category forgejo, read, requires network(forgejo))
+  psl_forgejo_write_tools.pl   # pack psl_forgejo_write (category forgejo, network_write)
+  psl_bootstrap.pl             # trusted host wiring: config, load packs, register contracts
+test/
+  psl_git_expert_test.pl
+  psl_forge_expert_test.pl
+  psl_observations_test.pl
+  psl_git_tools_test.pl
+  psl_forgejo_tools_test.pl
+  psl_bootstrap_test.pl
+  psl_git_typed_plan_test.pl
+  support/psl_forgejo_fixture.pl
+skills/default/
+  git/SKILL.md
+  forgejo/SKILL.md
+docs/wiki/
+  git-and-forge-tools.org
+docs/adr/
+  0005-git-forge-experts-tool-packs.org
+#+end_example
+
+** Implementation slices
+
+1. *S0 - Git kernel (pure)*: =psl_git_expert.pl= operation/effect/
+   precondition/authority/verification KB, legacy predicate pins, golden
+   PlUnit rows.
+2. *S1 - Advisory API (pure)*: =git_classify/2=, =git_diagnose/3=,
+   =git_plan/3=, =git_explain/2=; observations and forge configuration only
+   from trusted invocation context; self-contained decision refs;
+   diagnosis/plan/explain fixtures.
+3. *S2 - Forge ABI and Forgejo pure expert*: delegated resolution precedence,
+   defined/configured/ambiguous/unconfigured mapping, nested
+   =expert_invoke/5= preserving =expert_runtime=, no capability widening,
+   fixture registry tests. Git expert contract =child_policy: children=,
+   pure forge contract =child_policy: never=; both =effects: []==,
+   =requires: []==, =fallback: none=.
+4. *S3 - Expert host contracts and projection*: register =git= and
+   =forge/forgejo= in =rlm_expert=; project only pure read-only goals via
+   =expert_tool_register/5=; tests for effects rejection, stale projection,
+   and no write goal reachable through expert APIs.
+5. *S4 - Git read tools*: =psl_git_read= pack (status/log/diff/show/branches/
+   worktrees/remotes/reflog), argv-only fixed subcommands, confined workspace,
+   trusted observation collector.
+6. *S5 - Git write tools*: =psl_git_write= pack with the designed write table,
+   canonical effect classes, authority/preconditions, postcondition
+   observation, conflict results, force-with-lease only.
+7. *S6 - Forgejo read/write tools*: =psl_forgejo_read=/=psl_forgejo_write=
+   packs, credential reference isolation, redaction, exact-head merge
+   recheck, lookup reconciliation, fake-transport tests.
+8. *S7 - Typed-plan integration*: direct, symbolic/typed_plan, and
+   recursive_symbolic child narrowing; no Git ops added to plan-graph closed
+   vocabulary; expert-graph contexts only from trusted literal host data.
+9. *S8 - Write recovery verification*: operation-specific reconcile/cancel
+   hooks and fresh-process crash/cancel tests, dependent on the prolog-rlm
+   runtime slice in the companion worktree.
+
+** Runtime gap (prolog-rlm worktree)
+
+=prolog/rlm_tool.pl= effect adapter has submit only. Add trusted
+=tool_effect_handler(Preflight, Execute)= with a ground effect context
+(attempt id, call id, idempotency key, fingerprint); static multifile
+=rlm_tool:tool_effect_reconcile/4= and =tool_effect_cancel/4= keyed by a
+stable non-callable persisted executor key; adapter reconcile/cancel clauses;
+automatic fresh-process reconciliation on =reconciliation_required= with no
+resubmission; preserve existing /2 binding digests and authority semantics.
+Detailed plan lives in the companion worktree handoff and KB.
+
+** Validation / CI
+
+- Model-free PlUnit for pure brains; temp Git fixture repositories and a fake
+  Forgejo HTTP fixture for host packs; no live network or credentials.
+- Add suites to =scripts/check.sh= and a flake check; include modules in
+  =agentprolog-modules-load=; keep docs integrity check passing.
+- Effect crash/restart phase1/phase2 fixtures in prolog-rlm prove one external
+  mutation and no duplicate handler entry after replay.
+
+---
+
+* Mission
+
+A provider-free symbolic Git expert for the `prolog-rlm` expert runtime. It
+classifies Git operations, diagnoses host-supplied repository observations,
+produces safe plans and explanations, and delegates hosting-control-plane
+intents to a configured forge expert (Forgejo first).
+
+The expert module itself never runs Git, never opens files or sockets, never
+holds credentials, and never calls a model. Host-owned adapters observe
+repositories and execute reads and writes across the canonical capability,
+authority, and durable-effect boundaries.
+
+* Boundaries and placement
+
+- The expert is a domain module in a companion package, not part of the
+  domain-neutral `prolog-rlm` core. Trusted host code registers it in the
+  `rlm_expert` registry. Read-only pure advisory goals may be projected into
+  `rlm_tool`; write operations are ordinary host-registered `rlm_tool` tools.
+- The Git expert owns local Git semantics and forge delegation resolution.
+- Forge experts own provider knowledge and operation schemas. Forgejo is the
+  first provider (`forge/forgejo`).
+- The host owns observation collection, configuration/secrets, network
+  transport, mutation execution, authority decisions, and durable effects.
+- There is one registry (`rlm_expert`), one tool registry (`rlm_tool`), and
+  one step executor (`rlm_plan`). No parallel manifest, scheduler, or engine.
+
+* Expert-system manifest
+
+- purpose :: advisory Git semantics, safe plan and diagnosis reasoning, and
+  optional delegation to configured forge experts.
+- domain_boundaries :: Git repository operations, repository-state
+  interpretation, worktree/branch/remote safety, and hosting-control-plane
+  intents. Excludes command execution, filesystem and network access, secret
+  storage, credential use, and model generation.
+- knowledge_source :: Git operation semantics, workspace Git and worktree
+  operating rules, and the Forgejo REST and CLI operation shapes already
+  validated in the workspace.
+- acquisition :: promote verified Git incidents and corrections into facts or
+  rules with provenance comments and a pinned PlUnit case; review stale facts
+  when Git behavior changes. Private paths, transcripts, and secrets stay out.
+- inference_strategy :: deterministic closure over a small closed operation
+  vocabulary followed by ordered rule groups: safety denial, in-progress
+  operation recovery, missing precondition, normal planning. Rule count stays
+  below 200 clauses; no production shell or Rete claim is made.
+- conflict_resolution :: fixed precedence: destructive or history-rewrite
+  denial first, in-progress operation recovery second, missing precondition
+  third, normal candidate plan last; ties inside a group break
+  lexicographically by operation name for deterministic output.
+- explanation_facility :: `git_explain` returns a how trace naming rules and
+  facts and a why trace naming the blocking precondition or policy plus the
+  evidence that unblocks it; every plan and diagnosis carries a self-contained
+  decision reference.
+- uncertainty_policy :: three-valued results: `ok` when observations cover the
+  required facts, `insufficient_evidence(Missing)` when trusted observations
+  are absent, and `blocked(Reason)` when a precondition or policy fails.
+  Never guess branches, worktrees, remotes, or providers from partial data.
+- working_memory :: one bounded immutable call frame holding the input goal,
+  trusted host-supplied observation and configuration context, and derived
+  facts. No cross-call mutation and no durable expert state.
+- validation_plan :: model-free PlUnit cases in the package gate: golden
+  classification rows, precondition and authority rows, diagnosis fixture
+  cases with expected next actions, plan ordering cases, explanation trace
+  assertions, delegation cases for undefined, unconfigured, configured,
+  ambiguous, and capability-denied forge experts, and write-path cases for
+  authority, durable-effect replay, restart reconciliation, cancellation, and
+  redaction.
+- failure_mode :: abstain with a structured `blocked`, `unsupported`, or
+  `insufficient_evidence` outcome naming the missing fact or configuration
+  key; never fall back to shell commands, direct HTTP, or another provider.
+- effects_declared :: false for the expert brain; all read and write effects
+  are declared by host tool adapters that consult the brain and cross
+  authority plus the durable effect boundary.
+
+* Abilities
+
+** Operation and effect model
+
+Keep the legacy classification facts and arities pinned: `git_effect/6`,
+`read_only/1`, `network_operation/1`, `rewrites_history/1`, `destructive/1`,
+`requires_clean_worktree/1`, `precondition/2`, including existing quirk
+semantics. Add a new `git_operation/2` descriptor instead of changing
+`git_effect/6`.
+
+Families covered: read-only inspection; index/worktree mutation; ref and
+history mutation; remote/network operations; hosting-control-plane intents.
+
+Each `git_operation(Op, Props)` descriptor carries worktree effect, index
+effect, local ref effect, remote ref effect, network use, history-rewrite
+flag, destructive flag, reversibility, clean-worktree requirement, minimum
+authority advice, verification postcondition name, and scope (`local` or
+`forge`).
+
+** Preconditions and authority advice
+
+Machine-checkable condition names: clean or stashed worktree, no operation in
+progress, branch exists/checked out, worktree not already registered, remote
+configured, fast-forward possible, exact head matches validated head, and
+explicit operator authorization for destructive or history-rewrite actions.
+
+Authority output is advisory (`none`, `approval`,
+`explicit_operator_authorization`), never a grant. Host code maps it onto the
+canonical runtime authority tiers (`approve_diff`, `allow_once`,
+`allow_session`, `dangerous`); the expert cannot mint authority or bypass hard
+validation. Destructive or history-rewrite requirements cannot be satisfied
+by reusing a session-wide grant; the host must obtain a fresh authorization
+bound to the exact executable fingerprint.
+
+** Diagnosis and recovery
+
+Diagnosis reads observations only from trusted host context, never from goal
+arguments. Observations cover branch or detached state, staged/unstaged/
+untracked counts, conflicts, merge/rebase/cherry-pick/revert in progress,
+ahead/behind, remotes, worktrees, stash, and submodules. The expert reports
+findings and ordered next safe actions: finish or abort in-progress
+operations first; resolve, stage, and continue conflicts; prefer `stash` or
+`restore` over `reset --hard` when work is uncommitted; prefer
+`--force-with-lease` over `--force`; refuse destructive actions without
+explicit authorization; report missing evidence instead of inferring state.
+
+** Abstract planning and explanation
+
+`git_plan/3` turns a closed intent (integrate branch, publish branch, open
+pull request, recover interrupted rebase) into ordered inert steps with
+dependencies, required observations, preconditions, verification
+postconditions, and forge delegation points. A plan step is advisory data; it
+does not carry callable handlers.
+
+`git_explain/2` recomputes or verifies a self-contained decision reference:
+the reference embeds the closed goal, the safe-data input/observation digest,
+and the fired rule identifiers, so explanation needs no cross-call state or
+durable expert store. A host-owned decision store may index these references
+but is not required by the expert.
+
+* Simple API
+
+** Exported module predicates
+
+Metadata: `expert_id(git)`, `api_version(1)`, `provider_policy(disabled)`,
+`max_model_calls(0)`, `model_calls(0)`. These metadata facts are descriptive;
+provider-free behavior is enforced by projection restrictions and tests, not
+by the metadata facts themselves.
+
+Knowledge queries: `git_operation/2`, legacy predicates, `precondition/2`,
+`git_authority/2`, `git_verification/2` (postcondition spec),
+`git_forge_goal/2` (intent to forge goal, or `none` for local intents).
+
+Closed goal vocabulary, also the `expert_contract.accepts` indicators:
+
+- `git_classify(Op)`
+- `git_diagnose(Goal)`
+- `git_plan(Intent)`
+- `git_explain(DecisionRef)`
+
+Trusted inputs are separated from model data:
+
+- Goal arguments contain only closed operation/intent/decision safe data.
+- Repository observations and forge configuration are read only from trusted
+  keys in the invocation context (`Context.observations`,
+  `Context.forge_configuration`) supplied by host code through
+  `expert_invoke/5`; they are never accepted as goal arguments.
+- When an expert is invoked through `expert_tool_register/5`, the projection
+  builds a fixed context with only capabilities and registry generation, so
+  observation-dependent goals return `insufficient_evidence` or
+  `blocked(forge_configuration_missing)` instead of trusting model claims.
+- Host tool handlers that need observation-dependent advice call the expert
+  module or `expert_invoke/5` directly with a trusted context.
+
+Direct predicates take resolved context explicitly: `git_classify(Op, Result)`,
+`git_diagnose(Goal, Context, Result)`, `git_plan(Intent, Context, Result)`,
+`git_explain(Ref, Result)`. The contract handler validates safe-data input,
+calls the direct predicate, and returns one of the canonical handler outcomes:
+`succeeded(Result, Evidence)`, `blocked(Reason, Evidence)`,
+`unsupported(Reason)`, `failed(Reason, Evidence)`, `unknown(Reason, Evidence)`,
+`cancelled(Token)`, or `error(Error)`.
+
+Result shapes:
+
+- `git_classification{op, effect, authority, preconditions, verification,
+  reversible, scope, explanation_ref}`
+- `git_diagnosis{status, findings, next_actions, missing_observations,
+  verification, explanation_ref}`
+- `git_plan{status, intent, steps, dependencies, preconditions, verification,
+  forge_delegations, explanation_ref}`
+- `git_explanation{decision_ref, why, how, rules, evidence_refs}`
+
+** Forge delegation ABI
+
+A forge expert is a pure advisory module registered under id
+`forge/<provider>` (first: `forge/forgejo`). Its contract accepts only a fixed
+versioned provider-neutral read goal vocabulary and declares `effects: []`,
+`fallback: none`, `child_policy: never`, `requires: []` so it is projectable
+and safely callable as a nested pure expert:
+
+- `forge_remote_match/1`
+- `forge_pr_list/1`, `forge_pr_get/1`, `forge_pr_checks/1`,
+  `forge_pr_diff/1`
+- `forge_issue_list/1`, `forge_issue_get/1`
+- `forge_ci_status/1`, `forge_release_list/1`
+
+Goal arguments are safe data (owner, repo, index, branch, state, etc.);
+results are safe data. Provider transport is never inside the forge expert:
+the host observes provider data and passes it in trusted context, and host
+tool handlers perform actual API reads and writes.
+
+Forge write operations are not expert goals. They are ordinary host
+`rlm_tool` tools on the durable-effect path, because `rlm_expert` does not
+enforce effects on invocation and `expert_tool_register/5` rejects non-empty
+effects.
+
+Resolution from trusted context:
+
+- Defined means `expert_lookup(Registry, forge_id(Provider), ok(Descriptor))`
+  succeeds, the descriptor id equals `forge/<provider>`, and its `accepts`
+  contains the requested forge goal indicator. Duplicate provider claims or
+  two ids for one provider fail closed as ambiguous.
+- Configured means trusted `Context.forge_configuration` contains:
+  `selected_provider` (`none` or a provider id), a `providers` list of entries
+  `forge_provider_config{id, status, allowed_hosts, endpoint_id,
+  default_owner}`, a parsed `remote` (`name, scheme, host, port, path, owner,
+  repo`), and optional `ambiguity`. `status` is `configured` or
+  `missing(KeyNames)`. Credential resolution and host selection are done by
+  host code; the expert never reads environment variables or secret stores.
+- Provider resolution precedence: an explicit `selected_provider` from host
+  policy wins; otherwise a unique provider whose `allowed_hosts` matches the
+  remote host wins; zero matches returns `unsupported(no_forge_remote)`;
+  multiple matches return `blocked(ambiguous_forge_provider(Providers))`.
+  Malformed or missing configuration returns
+  `blocked(invalid_forge_configuration)` or
+  `blocked(forge_configuration_missing)`.
+- Delegation calls `expert_invoke/5` with the same registry and passes the
+  existing `expert_runtime` token through the context so nested depth, cycle,
+  and invocation-budget checks apply. It requests only capabilities already
+  present in the handler's context; it never widens capabilities. Projected
+  read-only expert calls have an empty capability ceiling, which is compatible
+  with `requires: []` forge contracts.
+- Nested `expert_outcome` values are translated explicitly: undefined or
+  non-accepting provider (`status:unsupported, reason:no_applicable_expert` or
+  `unsupported(forge_goal_unsupported(...))`), ambiguous selection
+  (`blocked(ambiguous_expert_selection(...))`), missing capability/error
+  faults (`blocked(missing_capability(...))`), and configured-success results
+  preserving evidence and provenance.
+- Failure reasons: `blocked(forge_expert_unavailable(Provider))`,
+  `blocked(forge_not_configured(Provider, MissingKeys))`,
+  `blocked(ambiguous_forge_provider(Providers))`,
+  `unsupported(no_forge_remote)`, `unsupported(forge_goal_unsupported(...))`,
+  `blocked(missing_capability(Cap))`, `blocked(invalid_forge_configuration)`.
+
+* Forgejo first
+
+Provider id `forgejo`, expert id `forge/forgejo`.
+
+Host configuration summary includes endpoint identifier (not a credential-
+bearing URL), credential reference name, allowed hosts, default owner, and
+parsed remote facts. The verified workspace origin shape
+`forgejo@git.starintel.actor:nsaspy/dotfiles.git` and HTTPS equivalents map
+host `git.starintel.actor` to provider `forgejo`; host configuration decides
+the canonical provider when multiple remotes exist, and the expert fails
+closed on ambiguity instead of mirroring or duplicating.
+
+Forgejo advisory read goal mapping:
+
+| Forge goal          | Forgejo surface                                  | Class |
+|---------------------+--------------------------------------------------+-------|
+| forge_remote_match  | remote host/owner/name match against config      | read  |
+| forge_pr_list       | list pull requests by state                      | read  |
+| forge_pr_get        | pull request metadata, head/base, mergeability   | read  |
+| forge_pr_checks     | commit status/check state for the PR head        | read  |
+| forge_pr_diff       | raw diff for a pull request                      | read  |
+| forge_issue_list    | list issues with filters                         | read  |
+| forge_issue_get     | one issue with metadata                          | read  |
+| forge_ci_status     | CI run/check state                               | read  |
+| forge_release_list  | releases list                                    | read  |
+
+Host Forgejo read adapter owns endpoint calls, credential injection from a
+host-held reference, redaction, pagination bounds, and rate-limit reporting.
+The host may pass observed data into the forge expert for pure classification
+or use the data directly; the expert does not fetch it.
+
+* Write operations
+
+Write operations are host-owned tools on the canonical mutation path. The
+expert brain stays read-only and supplies classification, preconditions,
+authority advice, verification postconditions, and rollback guidance. Host
+code executes writes through `rlm_tool` schema/capability checks, canonical
+authority, and the durable effect boundary.
+
+** Local Git write tools
+
+Every local write tool is an ordinary capability-gated `rlm_tool` handler with
+one `tool(<name>)` capability, closed argument/result schema, bounded time and
+output limits, and a write effect class. The handler normalizes the request
+once; the durable effect executor persists the normalized executable identity
+before dispatch.
+
+| Tool | Effect | Minimum authority advice | Key preconditions | Postcondition |
+|------+--------+--------------------------+-------------------+---------------|
+| git_add | write | approval | paths confined to repo; index valid | index entries match requested paths |
+| git_apply | write | approval | exact preimage match; bounded patch | worktree/index tree matches patch result |
+| git_commit | write | approval | staged changes present; non-empty message; no operation in progress | HEAD oid and tree match request |
+| git_restore | write | approval; explicit if discarding uncommitted work | target paths/ref valid; no operation in progress | worktree/index matches restored source |
+| git_switch | write | approval | clean or stashed worktree; branch/ref resolvable; not checked out elsewhere | HEAD points at target branch |
+| git_merge | write | approval | clean worktree; no operation in progress; target resolvable | merge commit or conflict state observed |
+| git_rebase | write | explicit operator authorization | clean worktree; no operation in progress; onto resolvable | rebased history or conflict state observed |
+| git_reset | write | approval for soft/mixed; explicit for hard | ref resolvable; explicit for hard with dirty worktree | HEAD/index/worktree match mode |
+| git_stash | write | approval | operation valid; no conflicting in-progress state | stash entry or restored state observed |
+| git_clean | write | explicit operator authorization | path set confined; no tracked-file deletion | untracked targets removed as requested |
+| git_branch | write | approval; explicit for force/delete | branch name valid; force/delete authorized | branch ref matches requested state |
+| git_tag | write | approval; explicit for overwrite | tag name valid; overwrite authorized | tag ref points at target |
+| git_worktree_add | write | approval | target path under worktree root; branch not checked out; base exists | worktree registered and clean |
+| git_worktree_remove | write | approval; explicit for force | not main worktree; clean unless force authorized | worktree unregistered |
+| git_fetch | network write | approval | remote configured; refspecs bounded | remote-tracking refs updated |
+| git_pull | network write | approval | clean worktree; remote/branch configured | branch fast-forwarded or merge state observed |
+| git_push | network write | approval; explicit for force | remote/branch configured; exact old oid when lease used | remote ref matches pushed oid |
+
+Write invariants:
+
+- `git_apply` and patch primitives require exact preimage checks and never
+  accept arbitrary shell text.
+- History-rewrite and destructive operations (`rebase`, `reset --hard`,
+  `clean`, force/delete branch, force push) carry
+  `explicit_operator_authorization`; the host obtains a fresh authorization
+  bound to the exact executable fingerprint and does not reuse a session-wide
+  grant.
+- `git_push` force is expressed only as `--force-with-lease` with an explicit
+  expected old oid; a bare force push is not part of the schema.
+- Conflict-capable mutations (`merge`, `rebase`, `pull`, `cherry-pick`,
+  `revert`) return a structured `conflict` observation with in-progress
+  operation state and the next safe expert action, never silent success.
+- No write tool accepts a model-supplied classification or authority result;
+  the host adapter computes the classification from the normalized operation.
+
+** Forge write tools
+
+Forge write tools are ordinary capability-gated tools with
+`effect: network_write` and `requires: [network(<provider>)]` in addition to
+`tool(<name>)`. Provider-prefixed names avoid ambiguity when multiple forges
+are configured (Forgejo first: `forgejo_pr_create`, `forgejo_pr_merge`,
+`forgejo_pr_comment`, `forgejo_issue_create`, `forgejo_issue_comment`,
+`forgejo_review_submit`, `forgejo_branch_create`, `forgejo_release_create`).
+
+| Tool | Key preconditions | Postcondition |
+|------+-------------------+---------------|
+| forgejo_pr_create | head/base valid; no duplicate open PR for head/base; title non-empty | PR index and head sha observed |
+| forgejo_pr_merge | exact validated head matches current PR head; required checks green; merge method allowed | merged commit sha or merge state observed |
+| forgejo_pr_comment | PR exists; body bounded | comment id observed |
+| forgejo_issue_create | title non-empty; labels/assignees allowed | issue index observed |
+| forgejo_issue_comment | issue exists; body bounded | comment id observed |
+| forgejo_review_submit | PR exists; event in approve/request_changes/comment; head sha pinned | review id and event observed |
+| forgejo_branch_create | new branch absent; base branch exists | branch ref observed |
+| forgejo_release_create | tag exists; release name/target valid | release id observed |
+
+Forge write adapter rules:
+
+- The host adapter owns endpoint calls, credential injection from a host-held
+  credential reference, redaction, pagination bounds, rate-limit reporting,
+  exact-head recheck immediately before merge, and durable effect admission.
+- Every write executes in the canonical order: normalize executable operation
+  -> schema/capability/hard policy -> host authority -> durable effect
+  admission -> durable dispatch intent -> external adapter -> observed or
+  indeterminate. A changed payload is a new fingerprint and a new attempt.
+- Truly idempotent provider operations may use the durable idempotency key
+  where the protocol supports it. Forgejo lacks a universal idempotency key
+  for all writes, so the adapter implements operation-specific lookup where
+  possible (for example, PR creation reconciles by querying open PRs for the
+  exact head/base) and otherwise returns `indeterminate` on uncertain
+  transport; an indeterminate attempt requires explicit host resolution before
+  any retry.
+- `forgejo_pr_merge` verifies the exact head again immediately before merge; a
+  changed head invalidates prior green evidence and requires fresh validation
+  and authority.
+- A write tool result includes normalized request fingerprint, effect
+  attempt/observation identity, postcondition observation, and status
+  `succeeded | conflict | blocked | indeterminate | failed`. Indeterminate is
+  never success and is never automatically resubmitted.
+- Redaction rule: results, evidence, errors, and traces contain only provider
+  id, repository slug, operation status, and safe response fields. They never
+  echo context, endpoints, credential references, auth headers, filesystem
+  paths, or raw exceptions. Handler exception formatting is sanitized before
+  returning any outcome.
+
+** Write-path verification and recovery
+
+- Each write schema declares a host postcondition observation (repository
+  state, ref oid, remote ref oid, PR head/merge state, comment/release id).
+  Success requires the postcondition observation, not merely an adapter return
+  value.
+- Replay of the same logical operation returns the durable observation and
+  performs no second mutation. An explicit retry or resample is a new linked
+  attempt with fresh authority semantics.
+- Crash after dispatch leaves the attempt `dispatching`; a fresh process
+  reconciles through the adapter or reports indeterminate. Missing local
+  observation is not permission to submit again.
+- Cancellation after dispatch records a cancellation request; it is not proof
+  the mutation did not occur, so verification/reconciliation still decides the
+  final observation.
+- Reconciliation examples: local commit checks parent/tree/message and reflog
+  continuity, otherwise indeterminate; push compares the remote ref oid with
+  the expected pushed oid via remote inspection; Forgejo branch/release/PR
+  create uses exact lookup; comment/review/issue-create without a reliable
+  lookup returns indeterminate. A provider lookup that cannot prove the exact
+  outcome is indeterminate.
+- Rollback guidance is advisory: the expert may name safe inverse or recovery
+  operations (revert commit, restore from reflog, abort rebase, close PR), but
+  only host tools with explicit authority perform them.
+
+* Expert and tool exposure
+
+** As expert
+
+Register one `expert_contract` in `rlm_expert` with id `git`, version `1`,
+`accepts: [git_classify/1, git_diagnose/1, git_plan/1, git_explain/1]`,
+`produces: git_result`, `specialties: [git, vcs]`, `requires: []`,
+`applicability: none` (goal matching is by `accepts`; applicability is only an
+optional score hook), `observations: [repo_state, remote_state,
+worktree_state, forge_configuration]` (descriptive metadata only),
+`effects: []`, `fallback: none`, `child_policy: children` (for pure nested
+forge delegation), `limits: expert_limits{max_depth:4, max_invocations:32}`,
+and a trusted handler. `requires: []` is deliberate because projected tools
+run the handler with exactly the contract's requires as their capability
+ceiling; pure forge contracts also require none, so nested pure delegation
+works without capability forwarding. Invocation returns the canonical
+`expert_outcome` with zero model calls, evidence, and registry generation.
+
+** As tool
+
+Read-only pure goals are projected with `expert_tool_register/5` into the
+ordinary tool registry as `git_classify`, `git_diagnose`, `git_plan`, and
+`git_explain` tools. The projection pins registry generation, requires
+`tool(ToolName)` plus contract `requires`, enforces time/byte/inference limits,
+and carries the full expert outcome. Re-registering the expert invalidates
+stale projections fail-closed.
+
+Mutation is never projected through `expert_tool_register/5` (the runtime
+rejects non-empty effects and does not enforce effects on direct
+`expert_call`/`expert_invoke`/graph invocation). Write operations exist only
+as ordinary host `rlm_tool` tools with schema effect `write` or
+`network_write`, so the canonical tool path enforces schema, capability,
+hard policy, authority, and durable effect. Host handlers consult the expert
+module's classification and precondition predicates directly; a model-supplied
+classification is never authority. Arbitrary shell text is never exposed as
+Git support. If the runtime later adds enforced effectful expert contracts,
+the same write schemas and durable-effect routing apply without changing the
+expert brain or authority semantics.
+
+* Typed plan modes
+
+| Mode | How the Git expert is reached | Contract |
+|------+--------------------------------+----------|
+| direct | projected pure expert tools plus host Git and forge read/write tools | capability-filtered tool catalog; effectful calls are single-call |
+| symbolic / typed_plan | read tools and write tools inside `tool(...)` steps | closed AST; no new AST form; whole-plan validation |
+| recursive_symbolic | typed_plan subplans via `rlm/2` and recursion policy; pure expert calls inside handlers use the normal nested expert run state | narrowed child capabilities and authority; independent budgets, not a shared token |
+| plan graph | not reachable through the closed plan-graph op vocabulary | no Git ops or `tool(...)` op exist in `rlm_plan_graph` |
+| expert graph | `rlm_expert_graph` expert bindings with trusted literal context | host validates capability/observation context; never model-influenced capabilities |
+
+- The closed typed-plan AST is unchanged: Git expertise and Git mutations are
+  reached through `tool(Name, Args, Bind)`.
+- Write steps pass the same schema, capability, hard-policy, authority, and
+  durable-effect checks as direct tool calls. A write that requires approval
+  yields a pending/approval-required result; the plan does not treat it as
+  success and resumes only after the exact authorized operation continues.
+- An effectful tool call is single-call in the direct loop; batches mixing a
+  write with other calls fail closed rather than splitting authority.
+- `rlm_plan_graph` has only its closed project-op vocabulary and no generic
+  `tool(...)` op. Git operations are outside that vocabulary entirely and are
+  not added by this design. A future coding-workflow vocabulary extension is
+  a separate runtime change with its own design.
+- `recursive_symbolic` is an interface mode mapped to `typed_plan`; recursion
+  is `rlm/2` subplans plus recursion policy. Nested expert calls inside a
+  handler share the expert runtime token only when the handler passes the
+  existing context (including `expert_runtime`) through; they do not share
+  typed-plan budget accounting. The handler must not construct a fresh
+  context when delegating, or a new root expert run would silently begin.
+- In `rlm_expert_graph`, expert nodes receive contexts from the flow. The
+  host must bind observations, capabilities, and forge configuration as
+  trusted literal host data, not model-influenced `state(Key)` values, and
+  must validate the capability ceiling before invocation.
+- Every mode yields the same deterministic result data; mode selection and
+  projection are host policy, not expert branches.
+- The host chooses the strategy through the existing `strategy_mode/2`
+  normalization (`direct` or `typed_plan`); `symbolic` and
+  `recursive_symbolic` are interface names, not runtime atoms.
+
+* Validation plan
+
+Model-free, network-free PlUnit in the expert package:
+
+- golden classification rows for each operation/effect/precondition/authority/
+  verification entry, covering read and write operations; legacy predicates
+  and their existing semantics pinned;
+- diagnosis fixture cases for interrupted rebase, conflicted merge, dirty
+  worktree, detached head, ahead/behind, dirty worktree with reset request,
+  missing observations, and model-supplied fake observations rejected in favor
+  of trusted context;
+- plan cases asserting expected ordered step lists and verification for
+  integrate_branch, publish_branch, open_pull_request,
+  recover_interrupted_rebase;
+- explanation cases asserting self-contained refs work with no prior call
+  state, the firing rule, and unblocking evidence;
+- delegation cases with a fixture registry and trusted context: provider
+  undefined => blocked/unavailable; defined but unconfigured => blocked with
+  missing key names; configured => delegated with evidence; ambiguous
+  providers => blocked; duplicate provider claims => blocked; malformed
+  config => blocked (not expert crash); missing capability => denied before
+  the forge handler runs; goal not in forge contract accepts => unsupported;
+  nested `expert_runtime` preserved (no new root token); stale registry
+  generation => blocked; cancellation and inference/time interrupts cross the
+  wrapper; no secret, endpoint, or path appears in success, blocked, error,
+  evidence, or exception paths;
+- write classification/precondition cases: destructive and history-rewrite
+  authority requirements, conflict-capable operations, force-with-lease
+  schema, postcondition requirements.
+
+Host integration cases:
+
+- contract registration and `expert_tool_register/5` succeeding for
+  `effects: []` and rejecting non-empty effects; direct `expert_call`/
+  `expert_invoke` and graph nodes cannot invoke any write goal because no
+  write goal appears in any expert contract;
+- typed-plan execution through projected pure tools and host write tools in
+  direct and typed_plan modes;
+- recursive_symbolic child capability and authority narrowing, plus
+  independent expert/plan budget behavior;
+- write authority cases: capability denial before dispatch, approval-required
+  pending flow, allow_once consumed exactly once, changed payload creates a
+  new fingerprint and approval, session authority does not widen a child;
+- durable-effect cases with a local Git fixture repository: replay returns
+  the stored observation without a second mutation, crash/restart with a
+  dispatching attempt reconciles or reports indeterminate, cancellation after
+  dispatch does not report success, postcondition mismatch is failure;
+- forge write cases with a fake transport adapter: PR create reconciliation
+  by head/base, merge exact-head recheck, comment indeterminate outcome,
+  rate-limit and auth-failure redaction, and no token in any result or trace;
+- real Git fixture repositories and live Forgejo requests live in host
+  adapter tests gated separately; the expert merge gate remains model-free
+  and network-free, and live Forgejo evidence is manual and token-configured.
+
+* Milestones
+
+1. Git kernel: expanded operation/effect/precondition/authority/verification
+   KB and golden PlUnit cases, covering both read and write operations.
+2. Advisory API: diagnosis, plan, and explanation with observation-fixture
+   cases, self-contained decision refs, and deterministic ordering.
+3. Delegation ABI: forge resolution, definition/configuration checks, nested
+   calls preserving runtime token, structured failures, fixture forge expert
+   cases.
+4. Forgejo advisory provider: remote matching, config requirements, read goal
+   schemas, fake-context cases.
+5. Host read adapters and projection: Forgejo read tools, contract and
+   `expert_tool_register` adapters, direct and typed_plan integration cases.
+6. Local Git write tools: host tool schemas and handlers for the write table,
+   authority and durable-effect wiring, postcondition observation, and
+   fixture-repository tests for replay, restart, cancellation, and conflict.
+7. Forgejo write tools: host adapters for the forge write table, credential
+   isolation, exact-head merge, reconciliation, redaction, and fake-transport
+   tests.
+8. Effectful expert alignment: if the runtime gains enforced effectful expert
+   contracts, register the same write schemas through them without changing
+   the expert brain, authority, or durable-effect semantics.
+
+* Invariants
+
+- No execution, filesystem, network, or secret access inside the expert
+  brain; no model calls.
+- Observations and configuration come only from trusted host context, never
+  from model goal arguments.
+- No authority grant from expert output; no destructive, force-push, or
+  history-rewrite action without explicit operator authorization bound to the
+  exact executable fingerprint; no merge on stale head; no mirroring across
+  forges.
+- Every write crosses schema validation, capability check, hard policy,
+  authority, durable effect admission, dispatch intent, adapter, and
+  postcondition observation; indeterminate is never success and never
+  automatic resubmission.
+- No duplicate registry, scheduler, or tool catalog; core remains
+  domain-neutral and the expert is a companion domain module.
+- No Git operation in the plan-native closed set, no `tool(...)` op in
+  `rlm_plan_graph`, and no arbitrary shell exposure as Git support.

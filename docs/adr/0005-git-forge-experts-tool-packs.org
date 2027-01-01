@@ -1,0 +1,69 @@
+:PROPERTIES:
+:ID: 8a3e6c2f-4b7d-49e1-a5c8-2d0f1e3a4b6c
+:END:
+#+TITLE: ADR 0005: Git and Forgejo experts and tool packs
+#+CREATED: [2027-01-01 Fri 14:30]
+#+LAST_MODIFIED: [2027-01-01 Fri 14:30]
+#+ROAM_SCHEMA: org-roam-meta/v1
+#+ROAM_KIND: decision-record
+#+ROAM_VISIBILITY: private
+#+CENSOR_PROFILE: strict
+#+SOURCE: prolog-rlm/main@86b196f; AgentProlog worktree feat/git-forge-experts; OpenCode session design review
+#+AI_GENERATED: t
+#+AI_TAG: ai_9b3e5d7c1f2a4e60
+#+FILETAGS: :ai:ai_9b3e5d7c1f2a4e60:agentprolog:git:forgejo:architecture:adr:
+
+* Status
+
+Accepted for this product slice (2027-01-01), pending implementation.
+
+* Context
+
+AgentProlog owns coding tool packs and product composition; prolog-rlm owns
+the generic expert registry, tool registry/loader, authority, and durable
+effect runtime. The Git expert, Forgejo provider, and read/write tool packs
+belong in AgentProlog as companion SWI-Prolog modules registered directly with
+=rlm_expert= and =rlm_tool_loader=. No descriptor layer or second expert
+registry is introduced.
+
+The existing unmerged =feat/prolog-rlm-tools-package= branch is reference
+only: reuse its bounded argv/confinement patterns and Forgejo HTTP plumbing,
+supersede its filesystem/skills/GitHub/JS pieces, and do not merge it as-is.
+
+* Decision
+
+- Ownership: AgentProlog owns =psl_git_expert=, =psl_forge_expert=,
+  =psl_forgejo_expert=, host contract registration, Git/Forgejo read/write
+  tool packs, trusted config, bootstrap, tests, skills, and docs. Core remains
+  domain-neutral.
+- Pure experts are advisory and provider-free with =effects: []=,
+  =requires: []=, =fallback: none=; observations/configuration come only
+  from trusted invocation context, never model goal arguments.
+- Writes are ordinary capability-gated =rlm_tool= tools with schema effect
+  =write= or =network_write=, crossing canonical authority and durable-effect
+  admission. No write goal appears in any expert contract; effectful expert
+  projection is not used.
+- Forgejo is the first provider. The forge contract is provider-neutral and
+  read-only; missing/unconfigured/ambiguous provider fails closed.
+- Typed plans reach the expert through projected read-only tools and writes
+  through =tool(...)= steps; no Git operations are added to the closed
+  plan-graph vocabulary.
+- The prolog-rlm runtime slice adds trusted effect-context-aware tool handlers,
+  static code-owned reconcile/cancel hooks keyed by persisted executor
+  identity, and automatic fresh-process reconciliation without resubmission.
+
+* Consequences and limits
+
+- Implementation is split into pure-kernel, forge delegation, read tools,
+  write tools, Forgejo packs, typed-plan integration, and recovery slices.
+  Recovery tests wait for the upstream runtime slice.
+- Forgejo writes without reliable provider lookup report indeterminate and
+  require explicit host resolution; no automatic retry.
+- Live Forgejo verification remains manually configured; merge gates use
+  temp Git repositories and fake transport only.
+
+* References
+
+- Design: [[file:../wiki/git-and-forge-tools.org][Git and Forgejo experts and tool packs]]
+- Companion runtime plan: prolog-rlm worktree
+  =~/git/worktrees/prolog-rlm-feat-rlm-tool-effect-recovery=.

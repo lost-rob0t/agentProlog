@@ -5,3 +5,4 @@
 :- ensure_loaded('documentation.pl').
 :- ensure_loaded('continuous_integration.pl').
 :- ensure_loaded('installed_library.pl').
+:- ensure_loaded('git_forge_experts.pl').

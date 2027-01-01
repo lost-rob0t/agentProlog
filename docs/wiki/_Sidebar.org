@@ -31,6 +31,7 @@
 - [[file:packages-and-plugins.org][Packages and plugins]]
 - [[file:scripting.org][Scripting]]
 - [[file:api-reference.org][API reference]]
+- [[file:git-and-forge-tools.org][Git and Forgejo experts and tools]]
 
 * Operate and develop
 - [[file:security-and-approvals.org][Security and approvals]]
