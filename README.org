@@ -129,3 +129,9 @@ tools and product UX belong here; generic runtime changes belong upstream.
 See [[file:docs/wiki/architecture.org][architecture]],
 [[file:docs/wiki/integrations.org][integrations]], and the existing
 [[file:docs/adr/0003-prolog-agents-skills-packages-crud.md][architecture decision]].
+
+* License and thanks
+
+This repository is MIT licensed — see [[file:LICENSE][LICENSE]]. Third-party
+license attribution and the models used on this project are listed in
+[[file:THANK_YOU.md][THANK_YOU.md]].
